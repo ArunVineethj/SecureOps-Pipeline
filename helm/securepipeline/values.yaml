@@ -51,6 +51,6 @@ mongodb:
 
 # Supply real values before installing. Do not commit production credentials.
 secrets:
-  email: "arunvineethj03@gmail.com"
-  emailPassword: "ptihcwlbfdmrhdiu"
+  email: "demo"
+  emailPassword: "demo"
   jwtSecret: "ShopMernJwtSecret_9kL4pR7xV2mN8qT5zW3yB6hJ"
