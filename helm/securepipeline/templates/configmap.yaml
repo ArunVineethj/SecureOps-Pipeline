@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "secureops.fullname" . }}-backend-config
+  labels:
+    {{- include "secureops.labels" . | nindent 4 }}
+data:
+  PORT: "8000"
+  MONGO_URI: "mongodb://{{ include "secureops.fullname" . }}-mongodb:27017/{{ .Values.mongodb.database }}"
+  ORIGIN: {{ .Values.backend.env.origin | quote }}
+  LOGIN_TOKEN_EXPIRATION: {{ .Values.backend.env.loginTokenExpiration | quote }}
+  OTP_EXPIRATION_TIME: {{ .Values.backend.env.otpExpirationTime | quote }}
+  PASSWORD_RESET_TOKEN_EXPIRATION: {{ .Values.backend.env.passwordResetTokenExpiration | quote }}
+  COOKIE_EXPIRATION_DAYS: {{ .Values.backend.env.cookieExpirationDays | quote }}
+  PRODUCTION: {{ .Values.backend.env.production | quote }}

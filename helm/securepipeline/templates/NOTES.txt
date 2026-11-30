@@ -1,11 +1,21 @@
-Installed in namespace {{ .Release.Namespace }}.
- 
-Check the pods:
-  kubectl get pods -n {{ .Release.Namespace }}
- 
-Open the shop with port-forward (two terminals, keep both open):
-  kubectl port-forward svc/backend {{ .Values.backend.port }}:{{ .Values.backend.port }} -n {{ .Release.Namespace }}
-  kubectl port-forward svc/frontend {{ .Values.frontend.port }}:{{ .Values.frontend.port }} -n {{ .Release.Namespace }}
- 
-Then open http://localhost:{{ .Values.frontend.port }}
- 
+SecureOps has been installed.
+
+Check resources:
+  kubectl get pods
+  kubectl get services
+  kubectl get pvc
+
+The React bundle in the supplied frontend image was built with REACT_APP_BASE_URL.
+The repository's docker-compose.yml sets that build argument to http://localhost:8000.
+Therefore, preserve that image and use two local port-forwards:
+
+Terminal 1:
+  kubectl port-forward svc/{{ include "secureops.fullname" . }}-frontend 3000:3000
+
+Terminal 2:
+  kubectl port-forward svc/{{ include "secureops.fullname" . }}-backend 8000:8000
+
+Open:
+  http://localhost:3000
+
+Keep both port-forward terminals running while using the application.
