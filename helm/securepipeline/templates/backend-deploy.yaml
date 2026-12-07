@@ -2,26 +2,26 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: backend
-  namespace: backend
+  name: {{ .Values.backend.name }}
+  namespace: {{ .Values.namespaces.backend }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.backend.replicas }}
   selector:
     matchLabels:
-      app: backend
+      app: {{ .Values.backend.name }}
   template:
     metadata:
       labels:
-        app: backend
+        app: {{ .Values.backend.name }}
     spec:
       containers:
-        - name: backend
-          image: arunvineeth/securepipeline:backend-v1
-          imagePullPolicy: Always
+        - name: {{ .Values.backend.container.name }}
+          image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
+          imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
           ports:
-            - containerPort: 8000
+            - containerPort: {{ .Values.backend.container.port }}
           envFrom:
             - configMapRef:
-                name: backend-config
+                name: {{ .Values.backend.configMap }}
             - secretRef:
-                name: backend-secret
+                name: {{ .Values.backend.secret }}

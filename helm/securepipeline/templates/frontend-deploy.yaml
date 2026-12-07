@@ -2,26 +2,26 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: frontend
-  namespace: frontend
+  name: {{ .Values.frontend.name }}
+  namespace: {{ .Values.namespaces.frontend }}
   labels:
-    app: frontend
+    app: {{ .Values.frontend.name }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.frontend.replicas }}
   selector:
     matchLabels:
-      app: frontend
+      app: {{ .Values.frontend.name }}
   template:
     metadata:
       labels:
-        app: frontend
+        app: {{ .Values.frontend.name }}
     spec:
       containers:
-        - name: frontend
+        - name: {{ .Values.frontend.container.name }}
           image: "{{ .Values.frontend.image.repository }}:{{ .Values.frontend.image.tag }}"
-          imagePullPolicy: Always
+          imagePullPolicy: {{ .Values.frontend.image.pullPolicy }}
           ports:
-            - containerPort: 3000
+            - containerPort: {{ .Values.frontend.container.port }}
           envFrom:
             - configMapRef:
-                name: frontend-config
+                name: {{ .Values.frontend.configMap }}

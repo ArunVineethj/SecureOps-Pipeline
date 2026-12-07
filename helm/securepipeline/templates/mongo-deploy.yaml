@@ -2,27 +2,33 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: mongodb
-  namespace: database
+  name: {{ .Values.mongodb.name }}
+  namespace: {{ .Values.namespaces.database }}
+  labels:
+    app: {{ .Values.mongodb.name }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.mongodb.replicas }}
   selector:
     matchLabels:
-      app: mongodb
+      app: {{ .Values.mongodb.name }}
   template:
     metadata:
       labels:
-        app: mongodb
+        app: {{ .Values.mongodb.name }}
     spec:
       containers:
-        - name: mongodb
+        - name: {{ .Values.mongodb.container.name }}
           image: "{{ .Values.mongodb.image.repository }}:{{ .Values.mongodb.image.tag }}"
+          imagePullPolicy: {{ .Values.mongodb.image.pullPolicy }}
           ports:
-            - containerPort: 27017
+            - containerPort: {{ .Values.mongodb.container.port }}
+          envFrom:
+            - configMapRef:
+                name: {{ .Values.mongodb.configMap }}
           volumeMounts:
-            - name: mongo-storage
+            - name: mongodb-storage
               mountPath: /data/db
       volumes:
-        - name: mongo-storage
+        - name: mongodb-storage
           persistentVolumeClaim:
-            claimName: mongo-pvc
+            claimName: {{ .Values.persistence.name }}

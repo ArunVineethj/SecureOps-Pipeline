@@ -1,56 +1,138 @@
 
-# Kubernetes Namespaces
+# ==============================
+# NAMESPACES
+# ==============================
 namespaces:
   frontend: frontend
   backend: backend
   database: database
 
-# Backend Configuration
+
+# ==============================
+# FRONTEND
+# ==============================
+frontend:
+  name: frontend
+  replicas: 1
+
+  image:
+    repository: arunvineeth/securepipeline
+    tag: frontend-v1
+    pullPolicy: Always
+
+  container:
+    name: frontend
+    port: 3000
+
+  service:
+    name: frontend-service
+    type: ClusterIP
+    port: 3000
+    targetPort: 3000
+
+  configMap: frontend-config
+
+
+# ==============================
+# BACKEND
+# ==============================
 backend:
+  name: backend
+  replicas: 1
+
   image:
     repository: arunvineeth/securepipeline
     tag: backend-v1
+    pullPolicy: Always
 
-  ingress:
-    host: securepipeline.local
-
-  service:
+  container:
+    name: backend
     port: 8000
 
-  config:
-    origin: "http://securepipeline.local"
-    mongoUri: "mongodb://mongodb-service.database.svc.cluster.local:27017/ecommerce"
-    loginTokenExpiration: "7d"
-    passwordResetTokenExpiration: "15m"
-    cookieExpirationDays: "7"
-    otpExpirationTime: "300000"
-    production: "false"
-
-# Frontend Configuration
-frontend:
-  image:
-    repository: arunvineeth/securepipeline
-    tag: frontend-v2
-
-  config:
-    baseUrl: "http://securepipeline.local"
-
-  ingress:
-    host: securepipeline.local
-
   service:
-    port: 3000
+    name: backend-service
+    type: ClusterIP
+    port: 8000
+    targetPort: 8000
 
-# MongoDB Configuration
+  configMap: backend-config
+  secret: backend-secret
+
+
+# ==============================
+# MONGODB
+# ==============================
 mongodb:
+  name: mongodb
+  replicas: 1
+
   image:
     repository: arunvineeth/securepipeline
     tag: mongo-v1
+    pullPolicy: Always
 
-  persistence:
-    size: 1Gi
-
-  service:
+  container:
+    name: mongodb
     port: 27017
 
+  service:
+    name: mongodb-service
+    type: ClusterIP
+    port: 27017
+    targetPort: 27017
 
+  configMap: mongodb-config
+
+
+# ==============================
+# PERSISTENT VOLUME
+# ==============================
+persistence:
+  name: mongo-pvc
+  accessModes:
+    - ReadWriteOnce
+  storage: 1Gi
+
+
+# ==============================
+# FRONTEND CONFIGMAP
+# ==============================
+frontendConfig:
+  name: frontend-config
+  data:
+    REACT_APP_BASE_URL: "http://api.securepipeline.local"
+
+
+# ==============================
+# BACKEND CONFIGMAP
+# ==============================
+backendConfig:
+  name: backend-config
+  data:
+    PORT: "8000"
+    ORIGIN: "http://securepipeline.local"
+    MONGO_URI: "mongodb://mongodb-service.database.svc.cluster.local:27017/ecommerce"
+    JWT_EXPIRES_IN: "7d"
+
+
+# ==============================
+# INGRESS
+# ==============================
+ingress:
+  className: nginx
+
+  frontend:
+    enabled: true
+    name: frontend-ingress
+    host: securepipeline.local
+    service:
+      name: frontend-service
+      port: 3000
+
+  backend:
+    enabled: true
+    name: backend-ingress
+    host: api.securepipeline.local
+    service:
+      name: backend-service
+      port: 8000
