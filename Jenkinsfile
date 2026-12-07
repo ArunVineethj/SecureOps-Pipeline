@@ -45,6 +45,32 @@ pipeline {
             }
         }
 
+
+        stage('Diagnose Jenkins Environment') {
+              steps {
+                  bat '''
+                  echo ===== WINDOWS ACCOUNT =====
+                  whoami
+
+                  echo ===== USER PROFILE =====
+                  echo %USERPROFILE%
+
+                  echo ===== MINIKUBE LOCATION =====
+                  where minikube
+
+                  echo ===== MINIKUBE VERSION =====
+                  minikube version
+
+                  echo ===== MINIKUBE PROFILES =====
+                  minikube profile list
+
+                  echo ===== DOCKER ACCESS =====
+                  docker ps
+                  '''
+    }
+}
+
+
         // =========================
         // 4. LOAD IMAGES INTO MINIKUBE
         // =========================
