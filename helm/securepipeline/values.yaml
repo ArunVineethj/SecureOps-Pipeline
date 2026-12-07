@@ -18,7 +18,7 @@ frontend:
   image:
     repository: arunvineeth/securepipeline
     tag: frontend-v1
-    pullPolicy: Always
+    pullPolicy: IfNotPresent
 
   container:
     name: frontend
@@ -43,7 +43,7 @@ backend:
   image:
     repository: arunvineeth/securepipeline
     tag: backend-v1
-    pullPolicy: Always
+    pullPolicy: IfNotPresent
 
   container:
     name: backend
