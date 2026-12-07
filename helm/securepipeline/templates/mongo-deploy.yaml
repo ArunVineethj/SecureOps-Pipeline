@@ -16,7 +16,7 @@ spec:
     spec:
       containers:
         - name: mongodb
-          image: arunvineeth/securepipeline:mongo-v1
+          image: "{{ .Values.mongodb.image.repository }}:{{ .Values.mongodb.image.tag }}"
           ports:
             - containerPort: 27017
           volumeMounts:

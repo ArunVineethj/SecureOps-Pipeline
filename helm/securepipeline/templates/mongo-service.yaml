@@ -8,6 +8,6 @@ spec:
   selector:
     app: mongodb
   ports:
-    - port: 27017
+    - port: {{ .Values.mongodb.service.port }}
       targetPort: 27017
   type: ClusterIP

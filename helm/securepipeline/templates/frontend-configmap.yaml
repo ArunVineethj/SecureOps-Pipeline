@@ -5,4 +5,4 @@ metadata:
   name: frontend-config
   namespace: frontend
 data:
-  REACT_APP_BASE_URL: ""
+  REACT_APP_BASE_URL: {{ .Values.frontend.config.baseUrl | quote }}
