@@ -3,33 +3,39 @@ pipeline {
     agent any
 
     environment {
+        // Docker image repository
         IMAGE_REPOSITORY = 'arunvineeth/securepipeline'
 
+        // Dynamic image tags
         BACKEND_TAG  = "backend-${BUILD_NUMBER}"
         FRONTEND_TAG = "frontend-${BUILD_NUMBER}"
 
+        // Minikube configuration
         MINIKUBE_PROFILE = 'minikube'
         MINIKUBE_HOME = 'C:\\Users\\HP Laptop\\.minikube'
         KUBECONFIG = 'C:\\Users\\HP Laptop\\.kube\\config'
 
+        // Helm configuration
         RELEASE = 'secureops'
         HELM_CHART = 'helm/securepipeline'
     }
 
     stages {
 
-        // 1. CHECKOUT
+        // 1. CHECKOUT SOURCE CODE
         stage('Checkout') {
             steps {
                 checkout scm
             }
         }
 
-        // 2. CHECK MINIKUBE SSH KEY PERMISSION
-        stage('Check Minikube Key Access') {
+        // 2. CHECK MINIKUBE SSH KEY AND KUBECONFIG
+        stage('Check Minikube Access') {
             steps {
                 powershell '''
                     $ErrorActionPreference = "Stop"
+
+                    Write-Host "===== CHECK SSH KEY ====="
 
                     $key = Join-Path $env:MINIKUBE_HOME 'machines\\minikube\\id_rsa'
 
@@ -49,20 +55,21 @@ pipeline {
 
                         Write-Host "SUCCESS: Jenkins can read Minikube SSH key"
                     }
-                    catch {
-                        throw "Jenkins cannot read Minikube SSH key. Check Windows file permissions. Details: $_"
-                    }
                     finally {
                         if ($null -ne $stream) {
                             $stream.Dispose()
                         }
                     }
 
+                    Write-Host "===== CHECK KUBECONFIG ====="
+
                     if (-not (Test-Path -LiteralPath $env:KUBECONFIG)) {
-                        throw "Kubernetes config not found: $env:KUBECONFIG"
+                        throw "Kubeconfig not found: $env:KUBECONFIG"
                     }
 
-                    Write-Host "SUCCESS: Kubernetes config exists"
+                    Write-Host "SUCCESS: Kubeconfig exists"
+                    Write-Host "Jenkins account:"
+                    whoami
                 '''
             }
         }
@@ -75,7 +82,7 @@ pipeline {
                     docker info
                     if errorlevel 1 exit /b 1
 
-                    echo ===== CHECK MINIKUBE =====
+                    echo ===== CHECK MINIKUBE STATUS =====
                     minikube -p %MINIKUBE_PROFILE% status
                     if errorlevel 1 exit /b 1
 
@@ -90,7 +97,13 @@ pipeline {
         stage('Build Backend Image') {
             steps {
                 bat '''
+                    echo ===== BUILD BACKEND =====
+
                     docker build -t %IMAGE_REPOSITORY%:%BACKEND_TAG% backend
+
+                    if errorlevel 1 exit /b 1
+
+                    docker image inspect %IMAGE_REPOSITORY%:%BACKEND_TAG%
                     if errorlevel 1 exit /b 1
                 '''
             }
@@ -100,7 +113,13 @@ pipeline {
         stage('Build Frontend Image') {
             steps {
                 bat '''
+                    echo ===== BUILD FRONTEND =====
+
                     docker build -t %IMAGE_REPOSITORY%:%FRONTEND_TAG% frontend
+
+                    if errorlevel 1 exit /b 1
+
+                    docker image inspect %IMAGE_REPOSITORY%:%FRONTEND_TAG%
                     if errorlevel 1 exit /b 1
                 '''
             }
@@ -111,20 +130,17 @@ pipeline {
             steps {
                 bat '''
                     echo ===== LOAD BACKEND IMAGE =====
-                    docker image inspect %IMAGE_REPOSITORY%:%BACKEND_TAG%
-                    if errorlevel 1 exit /b 1
 
                     minikube -p %MINIKUBE_PROFILE% image load %IMAGE_REPOSITORY%:%BACKEND_TAG%
                     if errorlevel 1 exit /b 1
 
                     echo ===== LOAD FRONTEND IMAGE =====
-                    docker image inspect %IMAGE_REPOSITORY%:%FRONTEND_TAG%
-                    if errorlevel 1 exit /b 1
 
                     minikube -p %MINIKUBE_PROFILE% image load %IMAGE_REPOSITORY%:%FRONTEND_TAG%
                     if errorlevel 1 exit /b 1
 
-                    echo ===== VERIFY LOADED IMAGES =====
+                    echo ===== VERIFY MINIKUBE IMAGES =====
+
                     minikube -p %MINIKUBE_PROFILE% image ls
                     if errorlevel 1 exit /b 1
                 '''
@@ -151,6 +167,14 @@ pipeline {
                     powershell '''
                         $ErrorActionPreference = "Stop"
 
+                        Write-Host "===== UPDATE BACKEND SECRET ====="
+
+                        if ([string]::IsNullOrWhiteSpace($env:EMAIL) -or
+                            [string]::IsNullOrWhiteSpace($env:EMAIL_PASSWORD) -or
+                            [string]::IsNullOrWhiteSpace($env:JWT_SECRET)) {
+                            throw "One or more Jenkins credentials are empty"
+                        }
+
                         $secretYaml = kubectl create secret generic backend-secret `
                             --namespace=backend `
                             --from-literal="EMAIL=$env:EMAIL" `
@@ -168,16 +192,18 @@ pipeline {
                             throw "Failed to apply backend Secret"
                         }
 
-                        Write-Host "Backend Secret created or updated successfully"
+                        Write-Host "SUCCESS: Backend Secret updated"
                     '''
                 }
             }
         }
 
-        // 8. DEPLOY USING HELM
+        // 8. DEPLOY APPLICATION USING HELM
         stage('Deploy with Helm') {
             steps {
                 bat '''
+                    echo ===== HELM DEPLOYMENT =====
+
                     helm upgrade --install %RELEASE% %HELM_CHART% ^
                         --namespace default ^
                         --set frontend.image.repository=%IMAGE_REPOSITORY% ^
@@ -193,26 +219,33 @@ pipeline {
             }
         }
 
-        // 9. VERIFY DEPLOYMENT
+        // 9. VERIFY APPLICATION DEPLOYMENT
         stage('Verify Deployment') {
             steps {
                 bat '''
                     echo ===== VERIFY FRONTEND =====
+
                     kubectl rollout status deployment/frontend -n frontend --timeout=180s
                     if errorlevel 1 exit /b 1
 
                     echo ===== VERIFY BACKEND =====
+
                     kubectl rollout status deployment/backend -n backend --timeout=180s
                     if errorlevel 1 exit /b 1
 
-                    echo ===== DEPLOYMENTS =====
+                    echo ===== ALL DEPLOYMENTS =====
+
                     kubectl get deployments -A
 
-                    echo ===== PODS =====
+                    echo ===== ALL PODS =====
+
                     kubectl get pods -A
 
-                    echo ===== SERVICES =====
+                    echo ===== ALL SERVICES =====
+
                     kubectl get services -A
+
+                    echo ===== PIPELINE DEPLOYMENT COMPLETED =====
                 '''
             }
         }
@@ -220,11 +253,15 @@ pipeline {
 
     post {
         success {
-            echo 'SecureOps Pipeline completed successfully!'
+            echo 'SUCCESS: SecureOps CI/CD Pipeline completed!'
         }
 
         failure {
-            echo 'Pipeline failed. Check Jenkins Console Output.'
+            echo 'FAILURE: SecureOps Pipeline failed. Check Console Output.'
+        }
+
+        always {
+            echo 'SecureOps Pipeline execution finished.'
         }
     }
 }
