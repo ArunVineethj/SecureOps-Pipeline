@@ -2,7 +2,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: frontend-config
-  namespace: frontend
+  name: {{ .Values.frontendConfig.name }}
+  namespace: {{ .Values.namespaces.frontend }}
 data:
-  REACT_APP_BASE_URL: {{ .Values.frontend.config.baseUrl | quote }}
+  REACT_APP_BASE_URL: {{ .Values.frontendConfig.data.REACT_APP_BASE_URL | quote }}
