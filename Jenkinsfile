@@ -8,6 +8,9 @@ pipeline {
         BACKEND_TAG  = "backend-${BUILD_NUMBER}"
         FRONTEND_TAG = "frontend-${BUILD_NUMBER}"
 
+        MINIKUBE_HOME = 'C:\\Users\\HP Laptop\\.minikube'
+        KUBECONFIG = 'C:\\Users\\HP Laptop\\.kube\\config'
+
         RELEASE = 'secureops'
         HELM_CHART = 'helm/securepipeline'
     }
@@ -44,32 +47,6 @@ pipeline {
                 '''
             }
         }
-
-
-        stage('Diagnose Jenkins Environment') {
-              steps {
-                  bat '''
-                  echo ===== WINDOWS ACCOUNT =====
-                  whoami
-
-                  echo ===== USER PROFILE =====
-                  echo %USERPROFILE%
-
-                  echo ===== MINIKUBE LOCATION =====
-                  where minikube
-
-                  echo ===== MINIKUBE VERSION =====
-                  minikube version
-
-                  echo ===== MINIKUBE PROFILES =====
-                  minikube profile list
-
-                  echo ===== DOCKER ACCESS =====
-                  docker ps
-                  '''
-    }
-}
-
 
         // =========================
         // 4. LOAD IMAGES INTO MINIKUBE
