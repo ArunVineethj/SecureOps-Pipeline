@@ -8,6 +8,7 @@ pipeline {
         BACKEND_TAG  = "backend-${BUILD_NUMBER}"
         FRONTEND_TAG = "frontend-${BUILD_NUMBER}"
 
+        MINIKUBE_PROFILE = 'minikube'
         MINIKUBE_HOME = 'C:\\Users\\HP Laptop\\.minikube'
         KUBECONFIG = 'C:\\Users\\HP Laptop\\.kube\\config'
 
@@ -17,130 +18,143 @@ pipeline {
 
     stages {
 
-        // =========================
         // 1. CHECKOUT
-        // =========================
         stage('Checkout') {
             steps {
                 checkout scm
             }
         }
 
-        // =========================
-        // 2. BUILD BACKEND
-        // =========================
+        // 2. CHECK DOCKER AND MINIKUBE ACCESS
+        stage('Check Environment') {
+            steps {
+                bat '''
+                    echo ===== CHECK DOCKER =====
+                    docker info
+                    if errorlevel 1 exit /b 1
+
+                    echo ===== CHECK MINIKUBE =====
+                    minikube -p %MINIKUBE_PROFILE% status
+                    if errorlevel 1 exit /b 1
+
+                    echo ===== CHECK KUBERNETES =====
+                    kubectl get nodes
+                    if errorlevel 1 exit /b 1
+                '''
+            }
+        }
+
+        // 3. BUILD BACKEND IMAGE
         stage('Build Backend Image') {
             steps {
                 bat '''
-                docker build -t %IMAGE_REPOSITORY%:%BACKEND_TAG% backend
+                    docker build -t %IMAGE_REPOSITORY%:%BACKEND_TAG% backend
+                    if errorlevel 1 exit /b 1
                 '''
             }
         }
 
-        // =========================
-        // 3. BUILD FRONTEND
-        // =========================
+        // 4. BUILD FRONTEND IMAGE
         stage('Build Frontend Image') {
             steps {
                 bat '''
-                docker build -t %IMAGE_REPOSITORY%:%FRONTEND_TAG% frontend
+                    docker build -t %IMAGE_REPOSITORY%:%FRONTEND_TAG% frontend
+                    if errorlevel 1 exit /b 1
                 '''
             }
         }
 
-        // =========================
-        // 4. LOAD IMAGES INTO MINIKUBE
-        // =========================
+        // 5. LOAD IMAGES INTO MINIKUBE
         stage('Load Images into Minikube') {
             steps {
                 bat '''
-                minikube image load %IMAGE_REPOSITORY%:%BACKEND_TAG%
-                minikube image load %IMAGE_REPOSITORY%:%FRONTEND_TAG%
+                    echo ===== LOAD BACKEND IMAGE =====
+                    docker image inspect %IMAGE_REPOSITORY%:%BACKEND_TAG%
+                    if errorlevel 1 exit /b 1
+
+                    minikube -p %MINIKUBE_PROFILE% image load %IMAGE_REPOSITORY%:%BACKEND_TAG%
+                    if errorlevel 1 exit /b 1
+
+                    echo ===== LOAD FRONTEND IMAGE =====
+                    docker image inspect %IMAGE_REPOSITORY%:%FRONTEND_TAG%
+                    if errorlevel 1 exit /b 1
+
+                    minikube -p %MINIKUBE_PROFILE% image load %IMAGE_REPOSITORY%:%FRONTEND_TAG%
+                    if errorlevel 1 exit /b 1
+
+                    echo ===== VERIFY MINIKUBE IMAGES =====
+                    minikube -p %MINIKUBE_PROFILE% image ls
                 '''
             }
         }
 
-        // =========================
-        // 5. DEPLOY USING HELM
-        // =========================
-        stage('Deploy with Helm') {
-            steps {
-                bat '''
-                helm upgrade --install %RELEASE% %HELM_CHART% --set frontend.image.repository=%IMAGE_REPOSITORY% --set frontend.image.tag=%FRONTEND_TAG% --set frontend.image.pullPolicy=IfNotPresent --set backend.image.repository=%IMAGE_REPOSITORY% --set backend.image.tag=%BACKEND_TAG% --set backend.image.pullPolicy=IfNotPresent
-                '''
-            }
-        }
-
-        // =========================
-        // 6. CREATE KUBERNETES SECRET
-        // =========================
+        // 6. CREATE OR UPDATE BACKEND SECRET
         stage('Create Backend Secret') {
             steps {
                 withCredentials([
-
                     string(
                         credentialsId: 'email-user',
                         variable: 'EMAIL'
                     ),
-
                     string(
                         credentialsId: 'email-pass',
                         variable: 'EMAIL_PASSWORD'
                     ),
-
                     string(
                         credentialsId: 'jwt-secret',
                         variable: 'JWT_SECRET'
                     )
-
                 ]) {
-
                     powershell '''
-                    $ErrorActionPreference = "Stop"
+                        $ErrorActionPreference = "Stop"
 
-                    kubectl create secret generic backend-secret `
-                      --namespace=backend `
-                      --from-literal="EMAIL=$env:EMAIL" `
-                      --from-literal="PASSWORD=$env:EMAIL_PASSWORD" `
-                      --from-literal="SECRET_KEY=$env:JWT_SECRET" `
-                      --dry-run=client -o yaml |
-                      kubectl apply -f -
+                        kubectl create secret generic backend-secret `
+                          --namespace=backend `
+                          --from-literal="EMAIL=$env:EMAIL" `
+                          --from-literal="PASSWORD=$env:EMAIL_PASSWORD" `
+                          --from-literal="SECRET_KEY=$env:JWT_SECRET" `
+                          --dry-run=client -o yaml |
+                          kubectl apply -f -
 
-                    if ($LASTEXITCODE -ne 0) {
-                        throw "Failed to create backend secret"
-                    }
+                        if ($LASTEXITCODE -ne 0) {
+                            throw "Failed to create/update backend secret"
+                        }
                     '''
                 }
             }
         }
 
-        // =========================
-        // 7. RESTART BACKEND
-        // =========================
-        stage('Restart Backend') {
+        // 7. DEPLOY USING HELM
+        stage('Deploy with Helm') {
             steps {
                 bat '''
-                kubectl rollout restart deployment/backend -n backend
-                kubectl rollout status deployment/backend -n backend --timeout=120s
+                    helm upgrade --install %RELEASE% %HELM_CHART% --namespace default --set frontend.image.repository=%IMAGE_REPOSITORY% --set-string frontend.image.tag=%FRONTEND_TAG% --set frontend.image.pullPolicy=IfNotPresent --set backend.image.repository=%IMAGE_REPOSITORY% --set-string backend.image.tag=%BACKEND_TAG% --set backend.image.pullPolicy=IfNotPresent --wait --timeout 5m
+
+                    if errorlevel 1 exit /b 1
                 '''
             }
         }
 
-        // =========================
         // 8. VERIFY DEPLOYMENT
-        // =========================
-        stage('Verify') {
+        stage('Verify Deployment') {
             steps {
                 bat '''
-                kubectl get deployments -n frontend
-                kubectl get deployments -n backend
-                kubectl get deployments -n database
+                    echo ===== VERIFY FRONTEND =====
+                    kubectl rollout status deployment/frontend -n frontend --timeout=180s
+                    if errorlevel 1 exit /b 1
 
-                kubectl get pods -n frontend
-                kubectl get pods -n backend
-                kubectl get pods -n database
+                    echo ===== VERIFY BACKEND =====
+                    kubectl rollout status deployment/backend -n backend --timeout=180s
+                    if errorlevel 1 exit /b 1
 
-                kubectl get services -A
+                    echo ===== DEPLOYMENTS =====
+                    kubectl get deployments -A
+
+                    echo ===== PODS =====
+                    kubectl get pods -A
+
+                    echo ===== SERVICES =====
+                    kubectl get services -A
                 '''
             }
         }
