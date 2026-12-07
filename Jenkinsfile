@@ -25,7 +25,49 @@ pipeline {
             }
         }
 
-        // 2. CHECK DOCKER AND MINIKUBE ACCESS
+        // 2. CHECK MINIKUBE SSH KEY PERMISSION
+        stage('Check Minikube Key Access') {
+            steps {
+                powershell '''
+                    $ErrorActionPreference = "Stop"
+
+                    $key = Join-Path $env:MINIKUBE_HOME 'machines\\minikube\\id_rsa'
+
+                    if (-not (Test-Path -LiteralPath $key -PathType Leaf)) {
+                        throw "Minikube SSH key not found: $key"
+                    }
+
+                    $stream = $null
+
+                    try {
+                        $stream = [System.IO.File]::Open(
+                            $key,
+                            [System.IO.FileMode]::Open,
+                            [System.IO.FileAccess]::Read,
+                            [System.IO.FileShare]::Read
+                        )
+
+                        Write-Host "SUCCESS: Jenkins can read Minikube SSH key"
+                    }
+                    catch {
+                        throw "Jenkins cannot read Minikube SSH key. Check Windows file permissions. Details: $_"
+                    }
+                    finally {
+                        if ($null -ne $stream) {
+                            $stream.Dispose()
+                        }
+                    }
+
+                    if (-not (Test-Path -LiteralPath $env:KUBECONFIG)) {
+                        throw "Kubernetes config not found: $env:KUBECONFIG"
+                    }
+
+                    Write-Host "SUCCESS: Kubernetes config exists"
+                '''
+            }
+        }
+
+        // 3. CHECK DOCKER AND MINIKUBE
         stage('Check Environment') {
             steps {
                 bat '''
@@ -44,7 +86,7 @@ pipeline {
             }
         }
 
-        // 3. BUILD BACKEND IMAGE
+        // 4. BUILD BACKEND IMAGE
         stage('Build Backend Image') {
             steps {
                 bat '''
@@ -54,7 +96,7 @@ pipeline {
             }
         }
 
-        // 4. BUILD FRONTEND IMAGE
+        // 5. BUILD FRONTEND IMAGE
         stage('Build Frontend Image') {
             steps {
                 bat '''
@@ -64,7 +106,7 @@ pipeline {
             }
         }
 
-        // 5. LOAD IMAGES INTO MINIKUBE
+        // 6. LOAD IMAGES INTO MINIKUBE
         stage('Load Images into Minikube') {
             steps {
                 bat '''
@@ -82,13 +124,14 @@ pipeline {
                     minikube -p %MINIKUBE_PROFILE% image load %IMAGE_REPOSITORY%:%FRONTEND_TAG%
                     if errorlevel 1 exit /b 1
 
-                    echo ===== VERIFY MINIKUBE IMAGES =====
+                    echo ===== VERIFY LOADED IMAGES =====
                     minikube -p %MINIKUBE_PROFILE% image ls
+                    if errorlevel 1 exit /b 1
                 '''
             }
         }
 
-        // 6. CREATE OR UPDATE BACKEND SECRET
+        // 7. CREATE OR UPDATE BACKEND SECRET
         stage('Create Backend Secret') {
             steps {
                 withCredentials([
@@ -108,34 +151,49 @@ pipeline {
                     powershell '''
                         $ErrorActionPreference = "Stop"
 
-                        kubectl create secret generic backend-secret `
-                          --namespace=backend `
-                          --from-literal="EMAIL=$env:EMAIL" `
-                          --from-literal="PASSWORD=$env:EMAIL_PASSWORD" `
-                          --from-literal="SECRET_KEY=$env:JWT_SECRET" `
-                          --dry-run=client -o yaml |
-                          kubectl apply -f -
+                        $secretYaml = kubectl create secret generic backend-secret `
+                            --namespace=backend `
+                            --from-literal="EMAIL=$env:EMAIL" `
+                            --from-literal="PASSWORD=$env:EMAIL_PASSWORD" `
+                            --from-literal="SECRET_KEY=$env:JWT_SECRET" `
+                            --dry-run=client -o yaml
 
                         if ($LASTEXITCODE -ne 0) {
-                            throw "Failed to create/update backend secret"
+                            throw "Failed to generate backend Secret"
                         }
+
+                        $secretYaml | kubectl apply -f -
+
+                        if ($LASTEXITCODE -ne 0) {
+                            throw "Failed to apply backend Secret"
+                        }
+
+                        Write-Host "Backend Secret created or updated successfully"
                     '''
                 }
             }
         }
 
-        // 7. DEPLOY USING HELM
+        // 8. DEPLOY USING HELM
         stage('Deploy with Helm') {
             steps {
                 bat '''
-                    helm upgrade --install %RELEASE% %HELM_CHART% --namespace default --set frontend.image.repository=%IMAGE_REPOSITORY% --set-string frontend.image.tag=%FRONTEND_TAG% --set frontend.image.pullPolicy=IfNotPresent --set backend.image.repository=%IMAGE_REPOSITORY% --set-string backend.image.tag=%BACKEND_TAG% --set backend.image.pullPolicy=IfNotPresent --wait --timeout 5m
+                    helm upgrade --install %RELEASE% %HELM_CHART% ^
+                        --namespace default ^
+                        --set frontend.image.repository=%IMAGE_REPOSITORY% ^
+                        --set-string frontend.image.tag=%FRONTEND_TAG% ^
+                        --set frontend.image.pullPolicy=IfNotPresent ^
+                        --set backend.image.repository=%IMAGE_REPOSITORY% ^
+                        --set-string backend.image.tag=%BACKEND_TAG% ^
+                        --set backend.image.pullPolicy=IfNotPresent ^
+                        --wait --timeout 5m
 
                     if errorlevel 1 exit /b 1
                 '''
             }
         }
 
-        // 8. VERIFY DEPLOYMENT
+        // 9. VERIFY DEPLOYMENT
         stage('Verify Deployment') {
             steps {
                 bat '''
