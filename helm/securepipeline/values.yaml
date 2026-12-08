@@ -69,7 +69,7 @@ mongodb:
   image:
     repository: arunvineeth/securepipeline
     tag: mongo-v1
-    pullPolicy: Always
+    pullPolicy: IfNotPresent
 
   container:
     name: mongodb
@@ -81,7 +81,7 @@ mongodb:
     port: 27017
     targetPort: 27017
 
-  configMap: mongodb-config
+  configMap: backend-config
 
 
 # ==============================
