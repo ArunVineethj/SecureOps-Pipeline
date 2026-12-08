@@ -4,7 +4,7 @@ metadata:
   name: backend-config
   namespace: {{ .Values.namespaces.backend }}
 data:
-  ORIGIN: "http://localhost:3000"
+  ORIGIN: "http://securepipeline.local"
   MONGO_URI: "mongodb://mongodb-service.database.svc.cluster.local:27017/ecommerce"
   LOGIN_TOKEN_EXPIRATION: "7d"
   PASSWORD_RESET_TOKEN_EXPIRATION: "15m"
