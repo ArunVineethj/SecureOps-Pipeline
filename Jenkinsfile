@@ -1,10 +1,13 @@
-
+```groovy
 pipeline {
     agent any
 
     environment {
         // Docker image repository
         IMAGE_REPOSITORY = 'arunvineeth/securepipeline'
+
+        // Frontend API URL (Kubernetes Ingress)
+        FRONTEND_API_URL = 'http://api.securepipeline.local'
 
         // Dynamic image tags
         BACKEND_TAG  = "backend-${BUILD_NUMBER}"
@@ -29,7 +32,7 @@ pipeline {
             }
         }
 
-        // 2. CHECK MINIKUBE SSH KEY AND KUBECONFIG
+        // 2. CHECK MINIKUBE ACCESS
         stage('Check Minikube Access') {
             steps {
                 powershell '''
@@ -68,7 +71,8 @@ pipeline {
                     }
 
                     Write-Host "SUCCESS: Kubeconfig exists"
-                    Write-Host "Jenkins account:"
+
+                    Write-Host "===== JENKINS ACCOUNT ====="
                     whoami
                 '''
             }
@@ -79,14 +83,17 @@ pipeline {
             steps {
                 bat '''
                     echo ===== CHECK DOCKER =====
+
                     docker info
                     if errorlevel 1 exit /b 1
 
-                    echo ===== CHECK MINIKUBE STATUS =====
+                    echo ===== CHECK MINIKUBE =====
+
                     minikube -p %MINIKUBE_PROFILE% status
                     if errorlevel 1 exit /b 1
 
                     echo ===== CHECK KUBERNETES =====
+
                     kubectl get nodes
                     if errorlevel 1 exit /b 1
                 '''
@@ -99,7 +106,9 @@ pipeline {
                 bat '''
                     echo ===== BUILD BACKEND =====
 
-                    docker build -t %IMAGE_REPOSITORY%:%BACKEND_TAG% backend
+                    docker build ^
+                        -t %IMAGE_REPOSITORY%:%BACKEND_TAG% ^
+                        backend
 
                     if errorlevel 1 exit /b 1
 
@@ -109,13 +118,18 @@ pipeline {
             }
         }
 
-        // 5. BUILD FRONTEND IMAGE
+        // 5. BUILD FRONTEND IMAGE WITH CORRECT API URL
         stage('Build Frontend Image') {
             steps {
                 bat '''
                     echo ===== BUILD FRONTEND =====
 
-                    docker build -t %IMAGE_REPOSITORY%:%FRONTEND_TAG% frontend
+                    echo Backend API URL: %FRONTEND_API_URL%
+
+                    docker build ^
+                        --build-arg REACT_APP_BASE_URL=%FRONTEND_API_URL% ^
+                        -t %IMAGE_REPOSITORY%:%FRONTEND_TAG% ^
+                        frontend
 
                     if errorlevel 1 exit /b 1
 
@@ -219,7 +233,7 @@ pipeline {
             }
         }
 
-        // 9. VERIFY APPLICATION DEPLOYMENT
+        // 9. VERIFY DEPLOYMENT
         stage('Verify Deployment') {
             steps {
                 bat '''
@@ -233,6 +247,11 @@ pipeline {
                     kubectl rollout status deployment/backend -n backend --timeout=180s
                     if errorlevel 1 exit /b 1
 
+                    echo ===== VERIFY MONGODB =====
+
+                    kubectl rollout status deployment/mongodb -n database --timeout=180s
+                    if errorlevel 1 exit /b 1
+
                     echo ===== ALL DEPLOYMENTS =====
 
                     kubectl get deployments -A
@@ -244,6 +263,10 @@ pipeline {
                     echo ===== ALL SERVICES =====
 
                     kubectl get services -A
+
+                    echo ===== ALL INGRESS =====
+
+                    kubectl get ingress -A
 
                     echo ===== PIPELINE DEPLOYMENT COMPLETED =====
                 '''
@@ -265,3 +288,4 @@ pipeline {
         }
     }
 }
+```
