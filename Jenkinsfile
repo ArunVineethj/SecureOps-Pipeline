@@ -27,9 +27,13 @@ pipeline {
         // 1. CHECKOUT SOURCE CODE
         stage('Checkout') {
             steps {
-                checkout scm
-            }
-        }
+                    echo '===== CLEAN JENKINS WORKSPACE ====='
+                    deleteDir()
+
+                    echo '===== CHECKOUT SOURCE CODE ====='
+                    checkout scm
+    }
+}
 
         // 2. GITLEAKS SECRET SCANNING
         stage('Gitleaks Secret Scan') {
