@@ -24,16 +24,34 @@ pipeline {
 
     stages {
 
-        // 1. CHECKOUT SOURCE CODE
+        // 1. CHECKOUT MAIN BRANCH ONLY
         stage('Checkout') {
             steps {
-                    echo '===== CLEAN JENKINS WORKSPACE ====='
-                    deleteDir()
+                echo '===== CLEAN JENKINS WORKSPACE ====='
+                deleteDir()
 
-                    echo '===== CHECKOUT SOURCE CODE ====='
-                    checkout scm
-    }
-}
+                echo '===== CHECKOUT MAIN BRANCH ONLY ====='
+
+                checkout([
+                    $class: 'GitSCM',
+
+                    branches: [[name: '*/main']],
+
+                    userRemoteConfigs: [[
+                        url: 'https://github.com/ArunVineethj/SecureOps-Pipeline.git',
+                        refspec: '+refs/heads/main:refs/remotes/origin/main'
+                    ]],
+
+                    extensions: [[
+                        $class: 'CloneOption',
+                        noTags: true,
+                        shallow: false,
+                        honorRefspec: true,
+                        timeout: 10
+                    ]]
+                ])
+            }
+        }
 
         // 2. GITLEAKS SECRET SCANNING
         stage('Gitleaks Secret Scan') {
@@ -139,7 +157,7 @@ pipeline {
             }
         }
 
-        // 6. BUILD FRONTEND IMAGE WITH CORRECT API URL
+        // 6. BUILD FRONTEND IMAGE
         stage('Build Frontend Image') {
             steps {
                 bat '''
@@ -309,4 +327,3 @@ pipeline {
         }
     }
 }
-
