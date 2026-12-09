@@ -1,3 +1,6 @@
+# SecureOps Jenkinsfile – Gitleaks Integrated
+
+```groovy
 pipeline {
     agent any
 
@@ -31,7 +34,25 @@ pipeline {
             }
         }
 
-        // 2. CHECK MINIKUBE ACCESS
+        // 2. GITLEAKS SECRET SCANNING
+        stage('Gitleaks Secret Scan') {
+            steps {
+                bat '''
+                    echo ===== GITLEAKS SECRET SCAN =====
+
+                    docker run --rm ^
+                        --mount "type=bind,source=%WORKSPACE%,target=/path,readonly" ^
+                        ghcr.io/gitleaks/gitleaks:latest ^
+                        git /path --redact=100
+
+                    if errorlevel 1 exit /b 1
+
+                    echo SUCCESS: No secrets detected by Gitleaks
+                '''
+            }
+        }
+
+        // 3. CHECK MINIKUBE ACCESS
         stage('Check Minikube Access') {
             steps {
                 powershell '''
@@ -77,7 +98,7 @@ pipeline {
             }
         }
 
-        // 3. CHECK DOCKER AND MINIKUBE
+        // 4. CHECK DOCKER AND MINIKUBE
         stage('Check Environment') {
             steps {
                 bat '''
@@ -99,7 +120,7 @@ pipeline {
             }
         }
 
-        // 4. BUILD BACKEND IMAGE
+        // 5. BUILD BACKEND IMAGE
         stage('Build Backend Image') {
             steps {
                 bat '''
@@ -117,7 +138,7 @@ pipeline {
             }
         }
 
-        // 5. BUILD FRONTEND IMAGE WITH CORRECT API URL
+        // 6. BUILD FRONTEND IMAGE WITH CORRECT API URL
         stage('Build Frontend Image') {
             steps {
                 bat '''
@@ -138,7 +159,7 @@ pipeline {
             }
         }
 
-        // 6. LOAD IMAGES INTO MINIKUBE
+        // 7. LOAD IMAGES INTO MINIKUBE
         stage('Load Images into Minikube') {
             steps {
                 bat '''
@@ -160,7 +181,7 @@ pipeline {
             }
         }
 
-        // 7. CREATE OR UPDATE BACKEND SECRET
+        // 8. CREATE OR UPDATE BACKEND SECRET
         stage('Create Backend Secret') {
             steps {
                 withCredentials([
@@ -211,7 +232,7 @@ pipeline {
             }
         }
 
-        // 8. DEPLOY APPLICATION USING HELM
+        // 9. DEPLOY APPLICATION USING HELM
         stage('Deploy with Helm') {
             steps {
                 bat '''
@@ -232,7 +253,7 @@ pipeline {
             }
         }
 
-        // 9. VERIFY DEPLOYMENT
+        // 10. VERIFY DEPLOYMENT
         stage('Verify Deployment') {
             steps {
                 bat '''
@@ -287,3 +308,4 @@ pipeline {
         }
     }
 }
+```
