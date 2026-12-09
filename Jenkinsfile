@@ -1,6 +1,3 @@
-# SecureOps Jenkinsfile – Gitleaks Integrated
-
-```groovy
 pipeline {
     agent any
 
@@ -308,4 +305,4 @@ pipeline {
         }
     }
 }
-```
+
