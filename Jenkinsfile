@@ -34,14 +34,11 @@ pipeline {
 
                 checkout([
                     $class: 'GitSCM',
-
                     branches: [[name: '*/main']],
-
                     userRemoteConfigs: [[
                         url: 'https://github.com/ArunVineethj/SecureOps-Pipeline.git',
                         refspec: '+refs/heads/main:refs/remotes/origin/main'
                     ]],
-
                     extensions: [[
                         $class: 'CloneOption',
                         noTags: true,
@@ -71,7 +68,52 @@ pipeline {
             }
         }
 
-        // 3. CHECK MINIKUBE ACCESS
+        // 3. UNIT TESTING
+        stage('Unit Testing') {
+            parallel {
+
+                // FRONTEND UNIT TESTS
+                stage('Frontend Unit Tests') {
+                    steps {
+                        dir('frontend') {
+                            bat '''
+                                echo ===== FRONTEND UNIT TESTING =====
+
+                                npm ci
+                                if errorlevel 1 exit /b 1
+
+                                set CI=true
+                                npm test -- --watchAll=false
+                                if errorlevel 1 exit /b 1
+
+                                echo SUCCESS: Frontend tests passed
+                            '''
+                        }
+                    }
+                }
+
+                // BACKEND UNIT TESTS
+                stage('Backend Unit Tests') {
+                    steps {
+                        dir('backend') {
+                            bat '''
+                                echo ===== BACKEND UNIT TESTING =====
+
+                                npm ci
+                                if errorlevel 1 exit /b 1
+
+                                npm test
+                                if errorlevel 1 exit /b 1
+
+                                echo SUCCESS: Backend tests passed
+                            '''
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. CHECK MINIKUBE ACCESS
         stage('Check Minikube Access') {
             steps {
                 powershell '''
@@ -117,7 +159,7 @@ pipeline {
             }
         }
 
-        // 4. CHECK DOCKER AND MINIKUBE
+        // 5. CHECK DOCKER AND MINIKUBE
         stage('Check Environment') {
             steps {
                 bat '''
@@ -139,7 +181,7 @@ pipeline {
             }
         }
 
-        // 5. BUILD BACKEND IMAGE
+        // 6. BUILD BACKEND IMAGE
         stage('Build Backend Image') {
             steps {
                 bat '''
@@ -157,7 +199,7 @@ pipeline {
             }
         }
 
-        // 6. BUILD FRONTEND IMAGE
+        // 7. BUILD FRONTEND IMAGE
         stage('Build Frontend Image') {
             steps {
                 bat '''
@@ -178,7 +220,7 @@ pipeline {
             }
         }
 
-        // 7. LOAD IMAGES INTO MINIKUBE
+        // 8. LOAD IMAGES INTO MINIKUBE
         stage('Load Images into Minikube') {
             steps {
                 bat '''
@@ -200,7 +242,7 @@ pipeline {
             }
         }
 
-        // 8. CREATE OR UPDATE BACKEND SECRET
+        // 9. CREATE OR UPDATE BACKEND SECRET
         stage('Create Backend Secret') {
             steps {
                 withCredentials([
@@ -251,7 +293,7 @@ pipeline {
             }
         }
 
-        // 9. DEPLOY APPLICATION USING HELM
+        // 10. DEPLOY APPLICATION USING HELM
         stage('Deploy with Helm') {
             steps {
                 bat '''
@@ -272,7 +314,7 @@ pipeline {
             }
         }
 
-        // 10. VERIFY DEPLOYMENT
+        // 11. VERIFY DEPLOYMENT
         stage('Verify Deployment') {
             steps {
                 bat '''
