@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -5,7 +6,7 @@ pipeline {
         // Docker image repository
         IMAGE_REPOSITORY = 'arunvineeth/securepipeline'
 
-        // Frontend API URL (Kubernetes Ingress)
+        // Frontend API URL
         FRONTEND_API_URL = 'http://api.securepipeline.local'
 
         // Dynamic image tags
@@ -24,13 +25,10 @@ pipeline {
 
     stages {
 
-        // 1. CHECKOUT MAIN BRANCH ONLY
+        // 1. CHECKOUT SOURCE CODE
         stage('Checkout') {
             steps {
-                echo '===== CLEAN JENKINS WORKSPACE ====='
-                deleteDir()
-
-                echo '===== CHECKOUT MAIN BRANCH ONLY ====='
+                echo '===== CHECKING OUT SOURCE CODE ====='
 
                 checkout([
                     $class: 'GitSCM',
@@ -50,7 +48,7 @@ pipeline {
             }
         }
 
-        // 2. GITLEAKS SECRET SCANNING
+        // 2. GITLEAKS SECRET SCAN
         stage('Gitleaks Secret Scan') {
             steps {
                 bat '''
@@ -79,18 +77,50 @@ pipeline {
                             bat '''
                                 echo ===== FRONTEND UNIT TESTING =====
 
-                                npm ci
+                                echo INSTALL START: %TIME%
+
+                                npm ci --prefer-offline --no-audit --no-fund
                                 if errorlevel 1 exit /b 1
 
+                                echo INSTALL END: %TIME%
+
+                                echo ===== RUNNING FRONTEND TESTS =====
+
                                 set CI=true
+
+                                echo TEST START: %TIME%
+
                                 npm test -- --watchAll=false
                                 if errorlevel 1 exit /b 1
+
+                                echo TEST END: %TIME%
 
                                 echo SUCCESS: Frontend tests passed
                             '''
                         }
                     }
                 }
+
+        // 4. SONARQUBE CODE ANALYSIS
+        stage('SonarQube Code Analysis') {
+            steps {
+                script {
+                    def scannerHome = tool 'SonarScanner'
+
+                    withSonarQubeEnv('SonarQube') {
+                        bat """
+                            "${scannerHome}\\bin\\sonar-scanner.bat" ^
+                            -Dsonar.projectKey=secureops-pipeline ^
+                            -Dsonar.projectName=SecureOps-Pipeline ^
+                            -Dsonar.sources=frontend/src,backend ^
+                            -Dsonar.exclusions=**/node_modules/**,**/build/**,**/coverage/**,**/dist/**,**/*.test.js,**/*.test.jsx ^
+                            -Dsonar.sourceEncoding=UTF-8
+                        """
+                    }
+                }
+            }
+        }
+
 
                 // BACKEND UNIT TESTS
                 stage('Backend Unit Tests') {
@@ -99,11 +129,21 @@ pipeline {
                             bat '''
                                 echo ===== BACKEND UNIT TESTING =====
 
-                                npm ci
+                                echo INSTALL START: %TIME%
+
+                                npm ci --prefer-offline --no-audit --no-fund
                                 if errorlevel 1 exit /b 1
+
+                                echo INSTALL END: %TIME%
+
+                                echo ===== RUNNING BACKEND TESTS =====
+
+                                echo TEST START: %TIME%
 
                                 npm test
                                 if errorlevel 1 exit /b 1
+
+                                echo TEST END: %TIME%
 
                                 echo SUCCESS: Backend tests passed
                             '''
@@ -116,67 +156,42 @@ pipeline {
         // 4. CHECK MINIKUBE ACCESS
         stage('Check Minikube Access') {
             steps {
-                powershell '''
-                    $ErrorActionPreference = "Stop"
-
-                    Write-Host "===== CHECK SSH KEY ====="
-
-                    $key = Join-Path $env:MINIKUBE_HOME 'machines\\minikube\\id_rsa'
-
-                    if (-not (Test-Path -LiteralPath $key -PathType Leaf)) {
-                        throw "Minikube SSH key not found: $key"
-                    }
-
-                    $stream = $null
-
-                    try {
-                        $stream = [System.IO.File]::Open(
-                            $key,
-                            [System.IO.FileMode]::Open,
-                            [System.IO.FileAccess]::Read,
-                            [System.IO.FileShare]::Read
-                        )
-
-                        Write-Host "SUCCESS: Jenkins can read Minikube SSH key"
-                    }
-                    finally {
-                        if ($null -ne $stream) {
-                            $stream.Dispose()
-                        }
-                    }
-
-                    Write-Host "===== CHECK KUBECONFIG ====="
-
-                    if (-not (Test-Path -LiteralPath $env:KUBECONFIG)) {
-                        throw "Kubeconfig not found: $env:KUBECONFIG"
-                    }
-
-                    Write-Host "SUCCESS: Kubeconfig exists"
-
-                    Write-Host "===== JENKINS ACCOUNT ====="
-                    whoami
-                '''
-            }
-        }
-
-        // 5. CHECK DOCKER AND MINIKUBE
-        stage('Check Environment') {
-            steps {
                 bat '''
-                    echo ===== CHECK DOCKER =====
-
-                    docker info
-                    if errorlevel 1 exit /b 1
-
-                    echo ===== CHECK MINIKUBE =====
+                    echo ===== CHECKING MINIKUBE ACCESS =====
 
                     minikube -p %MINIKUBE_PROFILE% status
                     if errorlevel 1 exit /b 1
 
-                    echo ===== CHECK KUBERNETES =====
+                    echo SUCCESS: Minikube is accessible
+                '''
+            }
+        }
+
+        // 5. CHECK ENVIRONMENT
+        stage('Check Environment') {
+            steps {
+                bat '''
+                    echo ===== CHECKING DOCKER =====
+
+                    docker info
+                    if errorlevel 1 exit /b 1
+
+                    echo ===== CHECKING MINIKUBE =====
+
+                    minikube -p %MINIKUBE_PROFILE% status
+                    if errorlevel 1 exit /b 1
+
+                    echo ===== CHECKING KUBERNETES =====
 
                     kubectl get nodes
                     if errorlevel 1 exit /b 1
+
+                    echo ===== CHECKING HELM =====
+
+                    helm version
+                    if errorlevel 1 exit /b 1
+
+                    echo SUCCESS: Required tools are available
                 '''
             }
         }
@@ -185,16 +200,15 @@ pipeline {
         stage('Build Backend Image') {
             steps {
                 bat '''
-                    echo ===== BUILD BACKEND =====
+                    echo ===== BUILDING BACKEND IMAGE =====
 
                     docker build ^
                         -t %IMAGE_REPOSITORY%:%BACKEND_TAG% ^
-                        backend
+                        ./backend
 
                     if errorlevel 1 exit /b 1
 
-                    docker image inspect %IMAGE_REPOSITORY%:%BACKEND_TAG%
-                    if errorlevel 1 exit /b 1
+                    echo SUCCESS: Backend image built
                 '''
             }
         }
@@ -203,19 +217,15 @@ pipeline {
         stage('Build Frontend Image') {
             steps {
                 bat '''
-                    echo ===== BUILD FRONTEND =====
-
-                    echo Backend API URL: %FRONTEND_API_URL%
+                    echo ===== BUILDING FRONTEND IMAGE =====
 
                     docker build ^
-                        --build-arg REACT_APP_BASE_URL=%FRONTEND_API_URL% ^
                         -t %IMAGE_REPOSITORY%:%FRONTEND_TAG% ^
-                        frontend
+                        ./frontend
 
                     if errorlevel 1 exit /b 1
 
-                    docker image inspect %IMAGE_REPOSITORY%:%FRONTEND_TAG%
-                    if errorlevel 1 exit /b 1
+                    echo SUCCESS: Frontend image built
                 '''
             }
         }
@@ -224,92 +234,70 @@ pipeline {
         stage('Load Images into Minikube') {
             steps {
                 bat '''
-                    echo ===== LOAD BACKEND IMAGE =====
+                    echo ===== LOADING BACKEND IMAGE =====
 
                     minikube -p %MINIKUBE_PROFILE% image load %IMAGE_REPOSITORY%:%BACKEND_TAG%
                     if errorlevel 1 exit /b 1
 
-                    echo ===== LOAD FRONTEND IMAGE =====
+                    echo ===== LOADING FRONTEND IMAGE =====
 
                     minikube -p %MINIKUBE_PROFILE% image load %IMAGE_REPOSITORY%:%FRONTEND_TAG%
                     if errorlevel 1 exit /b 1
 
-                    echo ===== VERIFY MINIKUBE IMAGES =====
-
-                    minikube -p %MINIKUBE_PROFILE% image ls
-                    if errorlevel 1 exit /b 1
+                    echo SUCCESS: Images loaded into Minikube
                 '''
             }
         }
 
-        // 9. CREATE OR UPDATE BACKEND SECRET
+        // 9. CREATE BACKEND KUBERNETES SECRET
         stage('Create Backend Secret') {
             steps {
                 withCredentials([
-                    string(
-                        credentialsId: 'email-user',
-                        variable: 'EMAIL'
-                    ),
-                    string(
-                        credentialsId: 'email-pass',
-                        variable: 'EMAIL_PASSWORD'
-                    ),
-                    string(
-                        credentialsId: 'jwt-secret',
-                        variable: 'JWT_SECRET'
-                    )
+                    string(credentialsId: 'email-user', variable: 'EMAIL_USER'),
+                    string(credentialsId: 'email-pass', variable: 'EMAIL_PASS'),
+                    string(credentialsId: 'jwt-secret', variable: 'JWT_SECRET')
                 ]) {
                     powershell '''
                         $ErrorActionPreference = "Stop"
 
-                        Write-Host "===== UPDATE BACKEND SECRET ====="
+                        Write-Output "===== CREATING BACKEND SECRET ====="
 
-                        if ([string]::IsNullOrWhiteSpace($env:EMAIL) -or
-                            [string]::IsNullOrWhiteSpace($env:EMAIL_PASSWORD) -or
-                            [string]::IsNullOrWhiteSpace($env:JWT_SECRET)) {
-                            throw "One or more Jenkins credentials are empty"
-                        }
-
-                        $secretYaml = kubectl create secret generic backend-secret `
+                        kubectl create secret generic backend-secret `
                             --namespace=backend `
-                            --from-literal="EMAIL=$env:EMAIL" `
-                            --from-literal="PASSWORD=$env:EMAIL_PASSWORD" `
-                            --from-literal="SECRET_KEY=$env:JWT_SECRET" `
-                            --dry-run=client -o yaml
+                            --from-literal=EMAIL="$env:EMAIL_USER" `
+                            --from-literal=PASSWORD="$env:EMAIL_PASS" `
+                            --from-literal=SECRET_KEY="$env:JWT_SECRET" `
+                            --dry-run=client -o yaml |
+                            kubectl apply -f -
 
                         if ($LASTEXITCODE -ne 0) {
-                            throw "Failed to generate backend Secret"
+                            exit 1
                         }
 
-                        $secretYaml | kubectl apply -f -
-
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Failed to apply backend Secret"
-                        }
-
-                        Write-Host "SUCCESS: Backend Secret updated"
+                        Write-Output "SUCCESS: Backend secret created or updated"
                     '''
                 }
             }
         }
 
         // 10. DEPLOY APPLICATION USING HELM
-        stage('Deploy with Helm') {
+        stage('Helm Deployment') {
             steps {
                 bat '''
-                    echo ===== HELM DEPLOYMENT =====
+                    echo ===== DEPLOYING APPLICATION WITH HELM =====
 
                     helm upgrade --install %RELEASE% %HELM_CHART% ^
-                        --namespace default ^
-                        --set frontend.image.repository=%IMAGE_REPOSITORY% ^
-                        --set-string frontend.image.tag=%FRONTEND_TAG% ^
-                        --set frontend.image.pullPolicy=IfNotPresent ^
-                        --set backend.image.repository=%IMAGE_REPOSITORY% ^
+                        --set-string backend.image.repository=%IMAGE_REPOSITORY% ^
                         --set-string backend.image.tag=%BACKEND_TAG% ^
-                        --set backend.image.pullPolicy=IfNotPresent ^
-                        --wait --timeout 5m
+                        --set-string frontend.image.repository=%IMAGE_REPOSITORY% ^
+                        --set-string frontend.image.tag=%FRONTEND_TAG% ^
+                        --set-string frontend.config.baseUrl=%FRONTEND_API_URL% ^
+                        --wait ^
+                        --timeout 5m
 
                     if errorlevel 1 exit /b 1
+
+                    echo SUCCESS: Helm deployment completed
                 '''
             }
         }
@@ -318,54 +306,45 @@ pipeline {
         stage('Verify Deployment') {
             steps {
                 bat '''
-                    echo ===== VERIFY FRONTEND =====
+                    echo ===== CHECKING FRONTEND DEPLOYMENT =====
 
                     kubectl rollout status deployment/frontend -n frontend --timeout=180s
                     if errorlevel 1 exit /b 1
 
-                    echo ===== VERIFY BACKEND =====
+                    echo ===== CHECKING BACKEND DEPLOYMENT =====
 
                     kubectl rollout status deployment/backend -n backend --timeout=180s
                     if errorlevel 1 exit /b 1
 
-                    echo ===== VERIFY MONGODB =====
+                    echo ===== CHECKING MONGODB DEPLOYMENT =====
 
                     kubectl rollout status deployment/mongodb -n database --timeout=180s
                     if errorlevel 1 exit /b 1
 
-                    echo ===== ALL DEPLOYMENTS =====
+                    echo ===== CHECKING PODS =====
 
-                    kubectl get deployments -A
+                    kubectl get pods -n frontend
+                    kubectl get pods -n backend
+                    kubectl get pods -n database
 
-                    echo ===== ALL PODS =====
-
-                    kubectl get pods -A
-
-                    echo ===== ALL SERVICES =====
-
-                    kubectl get services -A
-
-                    echo ===== ALL INGRESS =====
-
-                    kubectl get ingress -A
-
-                    echo ===== PIPELINE DEPLOYMENT COMPLETED =====
+                    echo SUCCESS: All deployments verified
                 '''
             }
         }
     }
 
+    // POST BUILD ACTIONS
     post {
         success {
-            echo 'SUCCESS: SecureOps CI/CD Pipeline completed!'
+            echo 'SUCCESS: SecureOps CI/CD Pipeline completed successfully!'
         }
 
         failure {
-            echo 'FAILURE: SecureOps Pipeline failed. Check Console Output.'
+            echo 'FAILURE: SecureOps CI/CD Pipeline failed. Check the Console Output.'
         }
 
         always {
-            echo 'SecureOps Pipeline execution finished.'
+            echo '===== SECUREOPS PIPELINE EXECUTION FINISHED ====='
         }
     }
 }
