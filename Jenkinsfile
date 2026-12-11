@@ -18,6 +18,9 @@ pipeline {
         MINIKUBE_HOME = 'C:\\Users\\HP Laptop\\.minikube'
         KUBECONFIG = 'C:\\Users\\HP Laptop\\.kube\\config'
 
+        // Persistent npm download cache
+        NPM_CONFIG_CACHE = 'C:\\ProgramData\\Jenkins\\.npm-cache'
+
         // Helm configuration
         RELEASE = 'secureops'
         HELM_CHART = 'helm/securepipeline'
@@ -61,12 +64,12 @@ pipeline {
 
                     if errorlevel 1 exit /b 1
 
-                    echo SUCCESS: No secrets detected by Gitleaks
+                    echo SUCCESS: No secrets detected
                 '''
             }
         }
 
-        // 3. UNIT TESTING
+        // 3. PARALLEL UNIT TESTING
         stage('Unit Testing') {
             parallel {
 
@@ -74,32 +77,123 @@ pipeline {
                 stage('Frontend Unit Tests') {
                     steps {
                         dir('frontend') {
+
+                            echo '===== FRONTEND DEPENDENCY CHECK ====='
+
+                            powershell '''
+                                $ErrorActionPreference = "Stop"
+
+                                if (!(Test-Path "package-lock.json")) {
+                                    throw "Frontend package-lock.json not found"
+                                }
+
+                                $lockHash = (Get-FileHash "package-lock.json").Hash
+                                $nodeVersion = (node --version).Trim()
+                                $npmVersion = (npm --version).Trim()
+
+                                $fingerprint = "$lockHash|$nodeVersion|$npmVersion"
+
+                                $marker = ".jenkins-lock-hash"
+
+                                $reuse = (
+                                    (Test-Path "node_modules") -and
+                                    (Test-Path $marker) -and
+                                    ((Get-Content $marker -Raw).Trim() -eq $fingerprint)
+                                )
+
+                                if ($reuse) {
+                                    Write-Output "SUCCESS: Reusing frontend dependencies"
+                                }
+                                else {
+                                    Write-Output "Installing frontend dependencies..."
+
+                                    npm ci --prefer-offline --no-audit --no-fund
+
+                                    if ($LASTEXITCODE -ne 0) {
+                                        exit $LASTEXITCODE
+                                    }
+
+                                    Set-Content -Path $marker -Value $fingerprint
+
+                                    Write-Output "SUCCESS: Frontend dependencies installed"
+                                }
+                            '''
+
                             bat '''
-                                echo ===== FRONTEND UNIT TESTING =====
-
-                                echo INSTALL START: %TIME%
-
-                                npm ci --prefer-offline --no-audit --no-fund
-                                if errorlevel 1 exit /b 1
-
-                                echo INSTALL END: %TIME%
-
-                                echo ===== RUNNING FRONTEND TESTS =====
+                                echo ===== RUNNING FRONTEND UNIT TESTS =====
 
                                 set CI=true
 
-                                echo TEST START: %TIME%
-
                                 npm test -- --watchAll=false
-                                if errorlevel 1 exit /b 1
 
-                                echo TEST END: %TIME%
+                                if errorlevel 1 exit /b 1
 
                                 echo SUCCESS: Frontend tests passed
                             '''
                         }
                     }
                 }
+
+                // BACKEND UNIT TESTS
+                stage('Backend Unit Tests') {
+                    steps {
+                        dir('backend') {
+
+                            echo '===== BACKEND DEPENDENCY CHECK ====='
+
+                            powershell '''
+                                $ErrorActionPreference = "Stop"
+
+                                if (!(Test-Path "package-lock.json")) {
+                                    throw "Backend package-lock.json not found"
+                                }
+
+                                $lockHash = (Get-FileHash "package-lock.json").Hash
+                                $nodeVersion = (node --version).Trim()
+                                $npmVersion = (npm --version).Trim()
+
+                                $fingerprint = "$lockHash|$nodeVersion|$npmVersion"
+
+                                $marker = ".jenkins-lock-hash"
+
+                                $reuse = (
+                                    (Test-Path "node_modules") -and
+                                    (Test-Path $marker) -and
+                                    ((Get-Content $marker -Raw).Trim() -eq $fingerprint)
+                                )
+
+                                if ($reuse) {
+                                    Write-Output "SUCCESS: Reusing backend dependencies"
+                                }
+                                else {
+                                    Write-Output "Installing backend dependencies..."
+
+                                    npm ci --prefer-offline --no-audit --no-fund
+
+                                    if ($LASTEXITCODE -ne 0) {
+                                        exit $LASTEXITCODE
+                                    }
+
+                                    Set-Content -Path $marker -Value $fingerprint
+
+                                    Write-Output "SUCCESS: Backend dependencies installed"
+                                }
+                            '''
+
+                            bat '''
+                                echo ===== RUNNING BACKEND UNIT TESTS =====
+
+                                npm test
+
+                                if errorlevel 1 exit /b 1
+
+                                echo SUCCESS: Backend tests passed
+                            '''
+                        }
+                    }
+                }
+            }
+        }
 
         // 4. SONARQUBE CODE ANALYSIS
         stage('SonarQube Code Analysis') {
@@ -121,53 +215,7 @@ pipeline {
             }
         }
 
-
-                // BACKEND UNIT TESTS
-                stage('Backend Unit Tests') {
-                    steps {
-                        dir('backend') {
-                            bat '''
-                                echo ===== BACKEND UNIT TESTING =====
-
-                                echo INSTALL START: %TIME%
-
-                                npm ci --prefer-offline --no-audit --no-fund
-                                if errorlevel 1 exit /b 1
-
-                                echo INSTALL END: %TIME%
-
-                                echo ===== RUNNING BACKEND TESTS =====
-
-                                echo TEST START: %TIME%
-
-                                npm test
-                                if errorlevel 1 exit /b 1
-
-                                echo TEST END: %TIME%
-
-                                echo SUCCESS: Backend tests passed
-                            '''
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4. CHECK MINIKUBE ACCESS
-        stage('Check Minikube Access') {
-            steps {
-                bat '''
-                    echo ===== CHECKING MINIKUBE ACCESS =====
-
-                    minikube -p %MINIKUBE_PROFILE% status
-                    if errorlevel 1 exit /b 1
-
-                    echo SUCCESS: Minikube is accessible
-                '''
-            }
-        }
-
-        // 5. CHECK ENVIRONMENT
+        // 5. CHECK BUILD ENVIRONMENT
         stage('Check Environment') {
             steps {
                 bat '''
@@ -280,7 +328,7 @@ pipeline {
             }
         }
 
-        // 10. DEPLOY APPLICATION USING HELM
+        // 10. HELM DEPLOYMENT
         stage('Helm Deployment') {
             steps {
                 bat '''
@@ -340,7 +388,7 @@ pipeline {
         }
 
         failure {
-            echo 'FAILURE: SecureOps CI/CD Pipeline failed. Check the Console Output.'
+            echo 'FAILURE: SecureOps CI/CD Pipeline failed. Check Console Output.'
         }
 
         always {
