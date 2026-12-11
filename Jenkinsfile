@@ -2,6 +2,11 @@
 pipeline {
     agent any
 
+    // Prevent multiple builds from creating @2, @3 workspaces
+    options {
+        disableConcurrentBuilds()
+    }
+
     environment {
         // Docker image repository
         IMAGE_REPOSITORY = 'arunvineeth/securepipeline'
@@ -69,7 +74,121 @@ pipeline {
             }
         }
 
-        // 3. PARALLEL UNIT TESTING
+        // 3. INSTALL DEPENDENCIES
+        // Install only when package-lock or Node/npm version changes.
+        // Do this before running the parallel tests.
+        stage('Prepare Dependencies') {
+            steps {
+                script {
+
+                    // FRONTEND DEPENDENCIES
+                    dir('frontend') {
+                        echo '===== CHECKING FRONTEND DEPENDENCIES ====='
+
+                        def frontendCache = powershell(
+                            returnStdout: true,
+                            script: '''
+                                $lockHash = (Get-FileHash "package-lock.json").Hash
+                                $nodeVersion = (node --version).Trim()
+                                $npmVersion = (npm --version).Trim()
+
+                                $fingerprint = "$lockHash|$nodeVersion|$npmVersion"
+                                $marker = ".jenkins-lock-hash"
+
+                                if (
+                                    (Test-Path "node_modules") -and
+                                    (Test-Path $marker) -and
+                                    ((Get-Content $marker -Raw).Trim() -eq $fingerprint)
+                                ) {
+                                    Write-Output "CACHE_HIT"
+                                }
+                                else {
+                                    Write-Output "INSTALL"
+                                }
+                            '''
+                        ).trim()
+
+                        if (frontendCache == 'CACHE_HIT') {
+                            echo 'SUCCESS: Frontend dependencies reused'
+                        } else {
+                            echo 'Installing frontend dependencies...'
+
+                            bat '''
+                                npm ci --prefer-offline --no-audit --no-fund --no-progress
+                                if errorlevel 1 exit /b 1
+                            '''
+
+                            powershell '''
+                                $lockHash = (Get-FileHash "package-lock.json").Hash
+                                $nodeVersion = (node --version).Trim()
+                                $npmVersion = (npm --version).Trim()
+
+                                $fingerprint = "$lockHash|$nodeVersion|$npmVersion"
+
+                                Set-Content -Path ".jenkins-lock-hash" `
+                                    -Value $fingerprint -NoNewline
+                            '''
+
+                            echo 'SUCCESS: Frontend dependencies installed'
+                        }
+                    }
+
+                    // BACKEND DEPENDENCIES
+                    dir('backend') {
+                        echo '===== CHECKING BACKEND DEPENDENCIES ====='
+
+                        def backendCache = powershell(
+                            returnStdout: true,
+                            script: '''
+                                $lockHash = (Get-FileHash "package-lock.json").Hash
+                                $nodeVersion = (node --version).Trim()
+                                $npmVersion = (npm --version).Trim()
+
+                                $fingerprint = "$lockHash|$nodeVersion|$npmVersion"
+                                $marker = ".jenkins-lock-hash"
+
+                                if (
+                                    (Test-Path "node_modules") -and
+                                    (Test-Path $marker) -and
+                                    ((Get-Content $marker -Raw).Trim() -eq $fingerprint)
+                                ) {
+                                    Write-Output "CACHE_HIT"
+                                }
+                                else {
+                                    Write-Output "INSTALL"
+                                }
+                            '''
+                        ).trim()
+
+                        if (backendCache == 'CACHE_HIT') {
+                            echo 'SUCCESS: Backend dependencies reused'
+                        } else {
+                            echo 'Installing backend dependencies...'
+
+                            bat '''
+                                npm ci --prefer-offline --no-audit --no-fund --no-progress
+                                if errorlevel 1 exit /b 1
+                            '''
+
+                            powershell '''
+                                $lockHash = (Get-FileHash "package-lock.json").Hash
+                                $nodeVersion = (node --version).Trim()
+                                $npmVersion = (npm --version).Trim()
+
+                                $fingerprint = "$lockHash|$nodeVersion|$npmVersion"
+
+                                Set-Content -Path ".jenkins-lock-hash" `
+                                    -Value $fingerprint -NoNewline
+                            '''
+
+                            echo 'SUCCESS: Backend dependencies installed'
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. PARALLEL UNIT TESTING
         stage('Unit Testing') {
             parallel {
 
@@ -77,56 +196,18 @@ pipeline {
                 stage('Frontend Unit Tests') {
                     steps {
                         dir('frontend') {
-
-                            echo '===== FRONTEND DEPENDENCY CHECK ====='
-
-                            powershell '''
-                                $ErrorActionPreference = "Stop"
-
-                                if (!(Test-Path "package-lock.json")) {
-                                    throw "Frontend package-lock.json not found"
-                                }
-
-                                $lockHash = (Get-FileHash "package-lock.json").Hash
-                                $nodeVersion = (node --version).Trim()
-                                $npmVersion = (npm --version).Trim()
-
-                                $fingerprint = "$lockHash|$nodeVersion|$npmVersion"
-
-                                $marker = ".jenkins-lock-hash"
-
-                                $reuse = (
-                                    (Test-Path "node_modules") -and
-                                    (Test-Path $marker) -and
-                                    ((Get-Content $marker -Raw).Trim() -eq $fingerprint)
-                                )
-
-                                if ($reuse) {
-                                    Write-Output "SUCCESS: Reusing frontend dependencies"
-                                }
-                                else {
-                                    Write-Output "Installing frontend dependencies..."
-
-                                    npm ci --prefer-offline --no-audit --no-fund
-
-                                    if ($LASTEXITCODE -ne 0) {
-                                        exit $LASTEXITCODE
-                                    }
-
-                                    Set-Content -Path $marker -Value $fingerprint
-
-                                    Write-Output "SUCCESS: Frontend dependencies installed"
-                                }
-                            '''
-
                             bat '''
-                                echo ===== RUNNING FRONTEND UNIT TESTS =====
+                                echo ===== FRONTEND UNIT TESTING =====
 
                                 set CI=true
 
-                                npm test -- --watchAll=false
+                                echo TEST START: %TIME%
+
+                                npm test -- --watchAll=false --runInBand
 
                                 if errorlevel 1 exit /b 1
+
+                                echo TEST END: %TIME%
 
                                 echo SUCCESS: Frontend tests passed
                             '''
@@ -138,54 +219,16 @@ pipeline {
                 stage('Backend Unit Tests') {
                     steps {
                         dir('backend') {
-
-                            echo '===== BACKEND DEPENDENCY CHECK ====='
-
-                            powershell '''
-                                $ErrorActionPreference = "Stop"
-
-                                if (!(Test-Path "package-lock.json")) {
-                                    throw "Backend package-lock.json not found"
-                                }
-
-                                $lockHash = (Get-FileHash "package-lock.json").Hash
-                                $nodeVersion = (node --version).Trim()
-                                $npmVersion = (npm --version).Trim()
-
-                                $fingerprint = "$lockHash|$nodeVersion|$npmVersion"
-
-                                $marker = ".jenkins-lock-hash"
-
-                                $reuse = (
-                                    (Test-Path "node_modules") -and
-                                    (Test-Path $marker) -and
-                                    ((Get-Content $marker -Raw).Trim() -eq $fingerprint)
-                                )
-
-                                if ($reuse) {
-                                    Write-Output "SUCCESS: Reusing backend dependencies"
-                                }
-                                else {
-                                    Write-Output "Installing backend dependencies..."
-
-                                    npm ci --prefer-offline --no-audit --no-fund
-
-                                    if ($LASTEXITCODE -ne 0) {
-                                        exit $LASTEXITCODE
-                                    }
-
-                                    Set-Content -Path $marker -Value $fingerprint
-
-                                    Write-Output "SUCCESS: Backend dependencies installed"
-                                }
-                            '''
-
                             bat '''
-                                echo ===== RUNNING BACKEND UNIT TESTS =====
+                                echo ===== BACKEND UNIT TESTING =====
+
+                                echo TEST START: %TIME%
 
                                 npm test
 
                                 if errorlevel 1 exit /b 1
+
+                                echo TEST END: %TIME%
 
                                 echo SUCCESS: Backend tests passed
                             '''
@@ -195,7 +238,7 @@ pipeline {
             }
         }
 
-        // 4. SONARQUBE CODE ANALYSIS
+        // 5. SONARQUBE CODE ANALYSIS
         stage('SonarQube Code Analysis') {
             steps {
                 script {
@@ -215,7 +258,7 @@ pipeline {
             }
         }
 
-        // 5. CHECK BUILD ENVIRONMENT
+        // 6. CHECK ENVIRONMENT
         stage('Check Environment') {
             steps {
                 bat '''
@@ -244,7 +287,7 @@ pipeline {
             }
         }
 
-        // 6. BUILD BACKEND IMAGE
+        // 7. BUILD BACKEND IMAGE
         stage('Build Backend Image') {
             steps {
                 bat '''
@@ -261,7 +304,7 @@ pipeline {
             }
         }
 
-        // 7. BUILD FRONTEND IMAGE
+        // 8. BUILD FRONTEND IMAGE
         stage('Build Frontend Image') {
             steps {
                 bat '''
@@ -278,7 +321,7 @@ pipeline {
             }
         }
 
-        // 8. LOAD IMAGES INTO MINIKUBE
+        // 9. LOAD IMAGES INTO MINIKUBE
         stage('Load Images into Minikube') {
             steps {
                 bat '''
@@ -297,7 +340,7 @@ pipeline {
             }
         }
 
-        // 9. CREATE BACKEND KUBERNETES SECRET
+        // 10. CREATE BACKEND KUBERNETES SECRET
         stage('Create Backend Secret') {
             steps {
                 withCredentials([
@@ -328,7 +371,7 @@ pipeline {
             }
         }
 
-        // 10. HELM DEPLOYMENT
+        // 11. HELM DEPLOYMENT
         stage('Helm Deployment') {
             steps {
                 bat '''
@@ -350,7 +393,7 @@ pipeline {
             }
         }
 
-        // 11. VERIFY DEPLOYMENT
+        // 12. VERIFY DEPLOYMENT
         stage('Verify Deployment') {
             steps {
                 bat '''
