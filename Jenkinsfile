@@ -2,38 +2,38 @@
 pipeline {
     agent any
 
-    // Prevent multiple builds from creating @2, @3 workspaces
     options {
         disableConcurrentBuilds()
+        skipDefaultCheckout(true)
+        timestamps()
     }
 
     environment {
-        // Docker image repository
+        // Docker images
         IMAGE_REPOSITORY = 'arunvineeth/securepipeline'
-
-        // Frontend API URL
         FRONTEND_API_URL = 'http://api.securepipeline.local'
 
         // Dynamic image tags
-        BACKEND_TAG  = "backend-${BUILD_NUMBER}"
+        BACKEND_TAG = "backend-${BUILD_NUMBER}"
         FRONTEND_TAG = "frontend-${BUILD_NUMBER}"
 
-        // Minikube configuration
+        // Minikube
         MINIKUBE_PROFILE = 'minikube'
         MINIKUBE_HOME = 'C:\\Users\\HP Laptop\\.minikube'
         KUBECONFIG = 'C:\\Users\\HP Laptop\\.kube\\config'
 
-        // Persistent npm download cache
+        // Persistent caches OUTSIDE the project
         NPM_CONFIG_CACHE = 'C:\\ProgramData\\Jenkins\\.npm-cache'
+        JENKINS_DEPENDENCY_CACHE = 'C:\\ProgramData\\Jenkins\\dependency-cache'
 
-        // Helm configuration
+        // Helm
         RELEASE = 'secureops'
         HELM_CHART = 'helm/securepipeline'
     }
 
     stages {
 
-        // 1. CHECKOUT SOURCE CODE
+        // 1. CHECKOUT
         stage('Checkout') {
             steps {
                 echo '===== CHECKING OUT SOURCE CODE ====='
@@ -56,10 +56,11 @@ pipeline {
             }
         }
 
-        // 2. GITLEAKS SECRET SCAN
+        // 2. GITLEAKS
         stage('Gitleaks Secret Scan') {
             steps {
                 bat '''
+                    @echo off
                     echo ===== GITLEAKS SECRET SCAN =====
 
                     docker run --rm ^
@@ -69,157 +70,247 @@ pipeline {
 
                     if errorlevel 1 exit /b 1
 
-                    echo SUCCESS: No secrets detected
+                    echo SUCCESS: Gitleaks scan completed
                 '''
             }
         }
 
-        // 3. INSTALL DEPENDENCIES
-        // Install only when package-lock or Node/npm version changes.
-        // Do this before running the parallel tests.
+        // 3. PREPARE DEPENDENCIES
+        // External cache is shared across Jenkins workspaces.
         stage('Prepare Dependencies') {
-            steps {
-                script {
+            parallel {
 
-                    // FRONTEND DEPENDENCIES
-                    dir('frontend') {
-                        echo '===== CHECKING FRONTEND DEPENDENCIES ====='
+                // FRONTEND DEPENDENCIES
+                stage('Frontend Dependencies') {
+                    steps {
+                        dir('frontend') {
+                            script {
+                                bat '''
+                                    @echo off
+                                    if not exist "%NPM_CONFIG_CACHE%" mkdir "%NPM_CONFIG_CACHE%"
+                                    if not exist "%JENKINS_DEPENDENCY_CACHE%" mkdir "%JENKINS_DEPENDENCY_CACHE%"
+                                '''
 
-                        def frontendCache = powershell(
-                            returnStdout: true,
-                            script: '''
-                                $lockHash = (Get-FileHash "package-lock.json").Hash
-                                $nodeVersion = (node --version).Trim()
-                                $npmVersion = (npm --version).Trim()
+                                def cacheStatus = powershell(
+                                    returnStdout: true,
+                                    script: '''
+                                        $ErrorActionPreference = "Stop"
 
-                                $fingerprint = "$lockHash|$nodeVersion|$npmVersion"
-                                $marker = ".jenkins-lock-hash"
+                                        $lockHash = (Get-FileHash "package-lock.json").Hash
+                                        $nodeVersion = (node --version).Trim()
+                                        $npmVersion = (npm --version).Trim()
 
-                                if (
-                                    (Test-Path "node_modules") -and
-                                    (Test-Path $marker) -and
-                                    ((Get-Content $marker -Raw).Trim() -eq $fingerprint)
-                                ) {
-                                    Write-Output "CACHE_HIT"
+                                        $key = "frontend-$lockHash-$nodeVersion-$npmVersion"
+                                        $cacheDir = Join-Path $env:JENKINS_DEPENDENCY_CACHE $key
+                                        $cachedModules = Join-Path $cacheDir "node_modules"
+                                        $complete = Join-Path $cacheDir ".complete"
+
+                                        if ((Test-Path $cachedModules) -and (Test-Path $complete)) {
+                                            robocopy $cachedModules "node_modules" /E /NFL /NDL /NJH /NJS /NC /NS /NP
+                                            $copyCode = $LASTEXITCODE
+
+                                            if ($copyCode -ge 8) {
+                                                throw "Frontend dependency cache restore failed."
+                                            }
+
+                                            Write-Output "CACHE_HIT"
+                                        }
+                                        else {
+                                            Write-Output "CACHE_MISS"
+                                        }
+                                    '''
+                                ).trim()
+
+                                if (cacheStatus == 'CACHE_HIT') {
+                                    echo 'SUCCESS: Frontend dependencies restored from Jenkins cache'
+                                } else {
+                                    echo 'Frontend cache miss. Installing dependencies...'
+
+                                    bat '''
+                                        @echo off
+                                        npm ci --legacy-peer-deps --prefer-offline --no-audit --no-fund --no-progress
+                                        if errorlevel 1 exit /b 1
+                                    '''
+
+                                    powershell '''
+                                        $ErrorActionPreference = "Stop"
+
+                                        $lockHash = (Get-FileHash "package-lock.json").Hash
+                                        $nodeVersion = (node --version).Trim()
+                                        $npmVersion = (npm --version).Trim()
+
+                                        $key = "frontend-$lockHash-$nodeVersion-$npmVersion"
+                                        $cacheDir = Join-Path $env:JENKINS_DEPENDENCY_CACHE $key
+                                        $cachedModules = Join-Path $cacheDir "node_modules"
+                                        $complete = Join-Path $cacheDir ".complete"
+
+                                        New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+
+                                        robocopy "node_modules" $cachedModules /E /NFL /NDL /NJH /NJS /NC /NS /NP
+                                        $copyCode = $LASTEXITCODE
+
+                                        if ($copyCode -ge 8) {
+                                            throw "Frontend dependency cache creation failed."
+                                        }
+
+                                        Set-Content -Path $complete -Value "complete"
+                                    '''
+
+                                    echo 'SUCCESS: Frontend dependencies installed and cached'
                                 }
-                                else {
-                                    Write-Output "INSTALL"
-                                }
-                            '''
-                        ).trim()
-
-                        if (frontendCache == 'CACHE_HIT') {
-                            echo 'SUCCESS: Frontend dependencies reused'
-                        } else {
-                            echo 'Installing frontend dependencies...'
-
-                            bat '''
-                                npm ci --prefer-offline --no-audit --no-fund --no-progress
-                                if errorlevel 1 exit /b 1
-                            '''
-
-                            powershell '''
-                                $lockHash = (Get-FileHash "package-lock.json").Hash
-                                $nodeVersion = (node --version).Trim()
-                                $npmVersion = (npm --version).Trim()
-
-                                $fingerprint = "$lockHash|$nodeVersion|$npmVersion"
-
-                                Set-Content -Path ".jenkins-lock-hash" `
-                                    -Value $fingerprint -NoNewline
-                            '''
-
-                            echo 'SUCCESS: Frontend dependencies installed'
+                            }
                         }
                     }
+                }
 
-                    // BACKEND DEPENDENCIES
-                    dir('backend') {
-                        echo '===== CHECKING BACKEND DEPENDENCIES ====='
+                // BACKEND DEPENDENCIES
+                stage('Backend Dependencies') {
+                    steps {
+                        dir('backend') {
+                            script {
+                                bat '''
+                                    @echo off
+                                    if not exist "%NPM_CONFIG_CACHE%" mkdir "%NPM_CONFIG_CACHE%"
+                                    if not exist "%JENKINS_DEPENDENCY_CACHE%" mkdir "%JENKINS_DEPENDENCY_CACHE%"
+                                '''
 
-                        def backendCache = powershell(
-                            returnStdout: true,
-                            script: '''
-                                $lockHash = (Get-FileHash "package-lock.json").Hash
-                                $nodeVersion = (node --version).Trim()
-                                $npmVersion = (npm --version).Trim()
+                                def cacheStatus = powershell(
+                                    returnStdout: true,
+                                    script: '''
+                                        $ErrorActionPreference = "Stop"
 
-                                $fingerprint = "$lockHash|$nodeVersion|$npmVersion"
-                                $marker = ".jenkins-lock-hash"
+                                        $lockHash = (Get-FileHash "package-lock.json").Hash
+                                        $nodeVersion = (node --version).Trim()
+                                        $npmVersion = (npm --version).Trim()
 
-                                if (
-                                    (Test-Path "node_modules") -and
-                                    (Test-Path $marker) -and
-                                    ((Get-Content $marker -Raw).Trim() -eq $fingerprint)
-                                ) {
-                                    Write-Output "CACHE_HIT"
+                                        $key = "backend-$lockHash-$nodeVersion-$npmVersion"
+                                        $cacheDir = Join-Path $env:JENKINS_DEPENDENCY_CACHE $key
+                                        $cachedModules = Join-Path $cacheDir "node_modules"
+                                        $complete = Join-Path $cacheDir ".complete"
+
+                                        if ((Test-Path $cachedModules) -and (Test-Path $complete)) {
+                                            robocopy $cachedModules "node_modules" /E /NFL /NDL /NJH /NJS /NC /NS /NP
+                                            $copyCode = $LASTEXITCODE
+
+                                            if ($copyCode -ge 8) {
+                                                throw "Backend dependency cache restore failed."
+                                            }
+
+                                            Write-Output "CACHE_HIT"
+                                        }
+                                        else {
+                                            Write-Output "CACHE_MISS"
+                                        }
+                                    '''
+                                ).trim()
+
+                                if (cacheStatus == 'CACHE_HIT') {
+                                    echo 'SUCCESS: Backend dependencies restored from Jenkins cache'
+                                } else {
+                                    echo 'Backend cache miss. Installing dependencies...'
+
+                                    bat '''
+                                        @echo off
+                                        npm ci --prefer-offline --no-audit --no-fund --no-progress
+                                        if errorlevel 1 exit /b 1
+                                    '''
+
+                                    powershell '''
+                                        $ErrorActionPreference = "Stop"
+
+                                        $lockHash = (Get-FileHash "package-lock.json").Hash
+                                        $nodeVersion = (node --version).Trim()
+                                        $npmVersion = (npm --version).Trim()
+
+                                        $key = "backend-$lockHash-$nodeVersion-$npmVersion"
+                                        $cacheDir = Join-Path $env:JENKINS_DEPENDENCY_CACHE $key
+                                        $cachedModules = Join-Path $cacheDir "node_modules"
+                                        $complete = Join-Path $cacheDir ".complete"
+
+                                        New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+
+                                        robocopy "node_modules" $cachedModules /E /NFL /NDL /NJH /NJS /NC /NS /NP
+                                        $copyCode = $LASTEXITCODE
+
+                                        if ($copyCode -ge 8) {
+                                            throw "Backend dependency cache creation failed."
+                                        }
+
+                                        Set-Content -Path $complete -Value "complete"
+                                    '''
+
+                                    echo 'SUCCESS: Backend dependencies installed and cached'
                                 }
-                                else {
-                                    Write-Output "INSTALL"
-                                }
-                            '''
-                        ).trim()
-
-                        if (backendCache == 'CACHE_HIT') {
-                            echo 'SUCCESS: Backend dependencies reused'
-                        } else {
-                            echo 'Installing backend dependencies...'
-
-                            bat '''
-                                npm ci --prefer-offline --no-audit --no-fund --no-progress
-                                if errorlevel 1 exit /b 1
-                            '''
-
-                            powershell '''
-                                $lockHash = (Get-FileHash "package-lock.json").Hash
-                                $nodeVersion = (node --version).Trim()
-                                $npmVersion = (npm --version).Trim()
-
-                                $fingerprint = "$lockHash|$nodeVersion|$npmVersion"
-
-                                Set-Content -Path ".jenkins-lock-hash" `
-                                    -Value $fingerprint -NoNewline
-                            '''
-
-                            echo 'SUCCESS: Backend dependencies installed'
+                            }
                         }
                     }
                 }
             }
         }
 
-        // 4. PARALLEL UNIT TESTING
+        // 4. UNIT TESTS
         stage('Unit Testing') {
             parallel {
 
-                // FRONTEND UNIT TESTS
+                // FRONTEND TESTS
                 stage('Frontend Unit Tests') {
                     steps {
                         dir('frontend') {
-                            bat '''
-                                echo ===== FRONTEND UNIT TESTING =====
+                            script {
+                                def testStatus = powershell(
+                                    returnStdout: true,
+                                    script: '''
+                                        $tests = @()
 
-                                set CI=true
+                                        if (Test-Path "src") {
+                                            $tests = @(
+                                                Get-ChildItem -Path "src" -Recurse -File |
+                                                Where-Object {
+                                                    $_.Name -match '\\.(test|spec)\\.(js|jsx|ts|tsx)$'
+                                                }
+                                            )
+                                        }
 
-                                echo TEST START: %TIME%
+                                        if ($tests.Count -gt 0) {
+                                            Write-Output "TESTS_FOUND"
+                                        }
+                                        else {
+                                            Write-Output "NO_TESTS"
+                                        }
+                                    '''
+                                ).trim()
 
-                                npm test -- --watchAll=false --runInBand
+                                if (testStatus == 'NO_TESTS') {
+                                    echo 'WARNING: No frontend test files found in the Git checkout.'
+                                    echo 'Frontend Jest tests skipped. No frontend unit-test pass is claimed.'
+                                } else {
+                                    bat '''
+                                        @echo off
+                                        echo ===== FRONTEND UNIT TESTING =====
 
-                                if errorlevel 1 exit /b 1
+                                        set CI=true
 
-                                echo TEST END: %TIME%
+                                        echo TEST START: %TIME%
 
-                                echo SUCCESS: Frontend tests passed
-                            '''
+                                        npm test -- --watchAll=false --runInBand
+
+                                        if errorlevel 1 exit /b 1
+
+                                        echo TEST END: %TIME%
+                                        echo SUCCESS: Frontend unit tests passed
+                                    '''
+                                }
+                            }
                         }
                     }
                 }
 
-                // BACKEND UNIT TESTS
+                // BACKEND TESTS
                 stage('Backend Unit Tests') {
                     steps {
                         dir('backend') {
                             bat '''
+                                @echo off
                                 echo ===== BACKEND UNIT TESTING =====
 
                                 echo TEST START: %TIME%
@@ -229,8 +320,7 @@ pipeline {
                                 if errorlevel 1 exit /b 1
 
                                 echo TEST END: %TIME%
-
-                                echo SUCCESS: Backend tests passed
+                                echo SUCCESS: Backend unit tests passed
                             '''
                         }
                     }
@@ -238,7 +328,7 @@ pipeline {
             }
         }
 
-        // 5. SONARQUBE CODE ANALYSIS
+        // 5. SONARQUBE
         stage('SonarQube Code Analysis') {
             steps {
                 script {
@@ -250,7 +340,7 @@ pipeline {
                             -Dsonar.projectKey=secureops-pipeline ^
                             -Dsonar.projectName=SecureOps-Pipeline ^
                             -Dsonar.sources=frontend/src,backend ^
-                            -Dsonar.exclusions=**/node_modules/**,**/build/**,**/coverage/**,**/dist/**,**/*.test.js,**/*.test.jsx ^
+                            -Dsonar.exclusions=**/node_modules/**,**/build/**,**/coverage/**,**/dist/**,**/*.test.js,**/*.test.jsx,**/*.spec.js,**/*.spec.jsx ^
                             -Dsonar.sourceEncoding=UTF-8
                         """
                     }
@@ -262,6 +352,7 @@ pipeline {
         stage('Check Environment') {
             steps {
                 bat '''
+                    @echo off
                     echo ===== CHECKING DOCKER =====
 
                     docker info
@@ -291,6 +382,7 @@ pipeline {
         stage('Build Backend Image') {
             steps {
                 bat '''
+                    @echo off
                     echo ===== BUILDING BACKEND IMAGE =====
 
                     docker build ^
@@ -308,6 +400,7 @@ pipeline {
         stage('Build Frontend Image') {
             steps {
                 bat '''
+                    @echo off
                     echo ===== BUILDING FRONTEND IMAGE =====
 
                     docker build ^
@@ -325,6 +418,7 @@ pipeline {
         stage('Load Images into Minikube') {
             steps {
                 bat '''
+                    @echo off
                     echo ===== LOADING BACKEND IMAGE =====
 
                     minikube -p %MINIKUBE_PROFILE% image load %IMAGE_REPOSITORY%:%BACKEND_TAG%
@@ -340,7 +434,7 @@ pipeline {
             }
         }
 
-        // 10. CREATE BACKEND KUBERNETES SECRET
+        // 10. CREATE OR UPDATE BACKEND SECRET
         stage('Create Backend Secret') {
             steps {
                 withCredentials([
@@ -375,6 +469,7 @@ pipeline {
         stage('Helm Deployment') {
             steps {
                 bat '''
+                    @echo off
                     echo ===== DEPLOYING APPLICATION WITH HELM =====
 
                     helm upgrade --install %RELEASE% %HELM_CHART% ^
@@ -397,6 +492,7 @@ pipeline {
         stage('Verify Deployment') {
             steps {
                 bat '''
+                    @echo off
                     echo ===== CHECKING FRONTEND DEPLOYMENT =====
 
                     kubectl rollout status deployment/frontend -n frontend --timeout=180s
@@ -424,7 +520,6 @@ pipeline {
         }
     }
 
-    // POST BUILD ACTIONS
     post {
         success {
             echo 'SUCCESS: SecureOps CI/CD Pipeline completed successfully!'
