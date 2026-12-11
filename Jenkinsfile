@@ -1,4 +1,3 @@
-
 pipeline {
     agent any
 
@@ -19,8 +18,11 @@ pipeline {
         MINIKUBE_HOME = 'C:\\Users\\HP Laptop\\.minikube'
         KUBECONFIG = 'C:\\Users\\HP Laptop\\.kube\\config'
 
+        // Persistent npm package cache
         NPM_CONFIG_CACHE = 'C:\\ProgramData\\Jenkins\\.npm-cache'
-        JENKINS_DEPENDENCY_CACHE = 'C:\\ProgramData\\Jenkins\\dependency-cache'
+
+        // Persistent Jest transformation cache
+        JEST_CACHE_DIR = 'C:\\ProgramData\\Jenkins\\jest-cache'
 
         RELEASE = 'secureops'
         HELM_CHART = 'helm/securepipeline'
@@ -81,90 +83,18 @@ pipeline {
                 stage('Frontend Dependencies') {
                     steps {
                         dir('frontend') {
-                            script {
-                                bat '''
-                                    @echo off
-                                    if not exist "%NPM_CONFIG_CACHE%" mkdir "%NPM_CONFIG_CACHE%"
-                                    if not exist "%JENKINS_DEPENDENCY_CACHE%" mkdir "%JENKINS_DEPENDENCY_CACHE%"
-                                '''
+                            bat '''
+                                @echo off
+                                echo ===== FRONTEND DEPENDENCIES =====
 
-                                def cacheStatus = powershell(
-                                    returnStdout: true,
-                                    script: '''
-                                        $ErrorActionPreference = "Stop"
+                                if not exist "%NPM_CONFIG_CACHE%" mkdir "%NPM_CONFIG_CACHE%"
 
-                                        if (!(Test-Path "package.json") -or
-                                            !(Test-Path "package-lock.json")) {
-                                            throw "Frontend package.json or package-lock.json is missing."
-                                        }
+                                npm ci --legacy-peer-deps --prefer-offline --no-audit --no-fund --no-progress --cache "%NPM_CONFIG_CACHE%"
 
-                                        $lockHash = (Get-FileHash "package-lock.json" -Algorithm SHA256).Hash
-                                        $packageHash = (Get-FileHash "package.json" -Algorithm SHA256).Hash
-                                        $nodeVersion = (node --version).Trim()
-                                        $npmVersion = (npm --version).Trim()
+                                if errorlevel 1 exit /b 1
 
-                                        $key = "frontend-$lockHash-$packageHash-$nodeVersion-$npmVersion"
-                                        $cacheDir = Join-Path $env:JENKINS_DEPENDENCY_CACHE $key
-                                        $cachedModules = Join-Path $cacheDir "node_modules"
-                                        $complete = Join-Path $cacheDir ".complete"
-
-                                        if ((Test-Path $cachedModules) -and (Test-Path $complete)) {
-                                            robocopy $cachedModules "node_modules" /MIR /NFL /NDL /NJH /NJS /NC /NS /NP
-                                            $copyCode = $LASTEXITCODE
-
-                                            if ($copyCode -ge 8) {
-                                                throw "Frontend dependency cache restore failed."
-                                            }
-
-                                            Write-Output "CACHE_HIT"
-                                        }
-                                        else {
-                                            Write-Output "CACHE_MISS"
-                                        }
-                                    '''
-                                ).trim()
-
-                                if (cacheStatus == 'CACHE_HIT') {
-                                    echo 'SUCCESS: Frontend dependencies restored from Jenkins cache'
-                                } else if (cacheStatus == 'CACHE_MISS') {
-                                    echo 'Frontend cache miss. Installing dependencies...'
-
-                                    bat '''
-                                        @echo off
-                                        npm ci --legacy-peer-deps --prefer-offline --no-audit --no-fund --no-progress
-                                        if errorlevel 1 exit /b 1
-                                    '''
-
-                                    powershell '''
-                                        $ErrorActionPreference = "Stop"
-
-                                        $lockHash = (Get-FileHash "package-lock.json" -Algorithm SHA256).Hash
-                                        $packageHash = (Get-FileHash "package.json" -Algorithm SHA256).Hash
-                                        $nodeVersion = (node --version).Trim()
-                                        $npmVersion = (npm --version).Trim()
-
-                                        $key = "frontend-$lockHash-$packageHash-$nodeVersion-$npmVersion"
-                                        $cacheDir = Join-Path $env:JENKINS_DEPENDENCY_CACHE $key
-                                        $cachedModules = Join-Path $cacheDir "node_modules"
-                                        $complete = Join-Path $cacheDir ".complete"
-
-                                        New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
-
-                                        robocopy "node_modules" $cachedModules /MIR /NFL /NDL /NJH /NJS /NC /NS /NP
-                                        $copyCode = $LASTEXITCODE
-
-                                        if ($copyCode -ge 8) {
-                                            throw "Frontend dependency cache creation failed."
-                                        }
-
-                                        Set-Content -Path $complete -Value "complete"
-                                    '''
-
-                                    echo 'SUCCESS: Frontend dependencies installed and cached'
-                                } else {
-                                    error "Unexpected frontend dependency cache result: ${cacheStatus}"
-                                }
-                            }
+                                echo SUCCESS: Frontend dependencies installed
+                            '''
                         }
                     }
                 }
@@ -172,90 +102,18 @@ pipeline {
                 stage('Backend Dependencies') {
                     steps {
                         dir('backend') {
-                            script {
-                                bat '''
-                                    @echo off
-                                    if not exist "%NPM_CONFIG_CACHE%" mkdir "%NPM_CONFIG_CACHE%"
-                                    if not exist "%JENKINS_DEPENDENCY_CACHE%" mkdir "%JENKINS_DEPENDENCY_CACHE%"
-                                '''
+                            bat '''
+                                @echo off
+                                echo ===== BACKEND DEPENDENCIES =====
 
-                                def cacheStatus = powershell(
-                                    returnStdout: true,
-                                    script: '''
-                                        $ErrorActionPreference = "Stop"
+                                if not exist "%NPM_CONFIG_CACHE%" mkdir "%NPM_CONFIG_CACHE%"
 
-                                        if (!(Test-Path "package.json") -or
-                                            !(Test-Path "package-lock.json")) {
-                                            throw "Backend package.json or package-lock.json is missing."
-                                        }
+                                npm ci --prefer-offline --no-audit --no-fund --no-progress --cache "%NPM_CONFIG_CACHE%"
 
-                                        $lockHash = (Get-FileHash "package-lock.json" -Algorithm SHA256).Hash
-                                        $packageHash = (Get-FileHash "package.json" -Algorithm SHA256).Hash
-                                        $nodeVersion = (node --version).Trim()
-                                        $npmVersion = (npm --version).Trim()
+                                if errorlevel 1 exit /b 1
 
-                                        $key = "backend-$lockHash-$packageHash-$nodeVersion-$npmVersion"
-                                        $cacheDir = Join-Path $env:JENKINS_DEPENDENCY_CACHE $key
-                                        $cachedModules = Join-Path $cacheDir "node_modules"
-                                        $complete = Join-Path $cacheDir ".complete"
-
-                                        if ((Test-Path $cachedModules) -and (Test-Path $complete)) {
-                                            robocopy $cachedModules "node_modules" /MIR /NFL /NDL /NJH /NJS /NC /NS /NP
-                                            $copyCode = $LASTEXITCODE
-
-                                            if ($copyCode -ge 8) {
-                                                throw "Backend dependency cache restore failed."
-                                            }
-
-                                            Write-Output "CACHE_HIT"
-                                        }
-                                        else {
-                                            Write-Output "CACHE_MISS"
-                                        }
-                                    '''
-                                ).trim()
-
-                                if (cacheStatus == 'CACHE_HIT') {
-                                    echo 'SUCCESS: Backend dependencies restored from Jenkins cache'
-                                } else if (cacheStatus == 'CACHE_MISS') {
-                                    echo 'Backend cache miss. Installing dependencies...'
-
-                                    bat '''
-                                        @echo off
-                                        npm ci --prefer-offline --no-audit --no-fund --no-progress
-                                        if errorlevel 1 exit /b 1
-                                    '''
-
-                                    powershell '''
-                                        $ErrorActionPreference = "Stop"
-
-                                        $lockHash = (Get-FileHash "package-lock.json" -Algorithm SHA256).Hash
-                                        $packageHash = (Get-FileHash "package.json" -Algorithm SHA256).Hash
-                                        $nodeVersion = (node --version).Trim()
-                                        $npmVersion = (npm --version).Trim()
-
-                                        $key = "backend-$lockHash-$packageHash-$nodeVersion-$npmVersion"
-                                        $cacheDir = Join-Path $env:JENKINS_DEPENDENCY_CACHE $key
-                                        $cachedModules = Join-Path $cacheDir "node_modules"
-                                        $complete = Join-Path $cacheDir ".complete"
-
-                                        New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
-
-                                        robocopy "node_modules" $cachedModules /MIR /NFL /NDL /NJH /NJS /NC /NS /NP
-                                        $copyCode = $LASTEXITCODE
-
-                                        if ($copyCode -ge 8) {
-                                            throw "Backend dependency cache creation failed."
-                                        }
-
-                                        Set-Content -Path $complete -Value "complete"
-                                    '''
-
-                                    echo 'SUCCESS: Backend dependencies installed and cached'
-                                } else {
-                                    error "Unexpected backend dependency cache result: ${cacheStatus}"
-                                }
-                            }
+                                echo SUCCESS: Backend dependencies installed
+                            '''
                         }
                     }
                 }
@@ -270,6 +128,11 @@ pipeline {
                     steps {
                         dir('frontend') {
                             script {
+                                bat '''
+                                    @echo off
+                                    if not exist "%JEST_CACHE_DIR%\\frontend" mkdir "%JEST_CACHE_DIR%\\frontend"
+                                '''
+
                                 def testStatus = powershell(
                                     returnStdout: true,
                                     script: '''
@@ -294,8 +157,8 @@ pipeline {
                                 ).trim()
 
                                 if (testStatus == 'NO_TESTS') {
-                                    echo 'WARNING: No frontend test files found in the Git checkout.'
-                                    echo 'Frontend Jest tests skipped. No frontend unit-test pass is claimed.'
+                                    echo 'WARNING: No frontend test files found in src.'
+                                    echo 'Frontend Jest tests were not executed.'
                                 } else if (testStatus == 'TESTS_FOUND') {
                                     bat '''
                                         @echo off
@@ -305,7 +168,7 @@ pipeline {
 
                                         echo TEST START: %TIME%
 
-                                        npm test -- --watchAll=false --runInBand
+                                        npm test -- --watchAll=false --runInBand --cache --cacheDirectory="%JEST_CACHE_DIR%\\frontend" --no-watchman
 
                                         if errorlevel 1 exit /b 1
 
@@ -327,9 +190,11 @@ pipeline {
                                 @echo off
                                 echo ===== BACKEND UNIT TESTING =====
 
+                                if not exist "%JEST_CACHE_DIR%\\backend" mkdir "%JEST_CACHE_DIR%\\backend"
+
                                 echo TEST START: %TIME%
 
-                                npm test
+                                npm test -- --cache --cacheDirectory="%JEST_CACHE_DIR%\\backend" --no-watchman
 
                                 if errorlevel 1 exit /b 1
 
