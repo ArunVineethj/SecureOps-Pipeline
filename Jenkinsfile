@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -18,10 +19,7 @@ pipeline {
         MINIKUBE_HOME = 'C:\\Users\\HP Laptop\\.minikube'
         KUBECONFIG = 'C:\\Users\\HP Laptop\\.kube\\config'
 
-        // Persistent npm package cache
         NPM_CONFIG_CACHE = 'C:\\ProgramData\\Jenkins\\.npm-cache'
-
-        // Persistent Jest transformation cache
         JEST_CACHE_DIR = 'C:\\ProgramData\\Jenkins\\jest-cache'
 
         RELEASE = 'secureops'
@@ -30,7 +28,6 @@ pipeline {
 
     stages {
 
-        // 1. CHECKOUT
         stage('Checkout') {
             steps {
                 echo '===== CHECKING OUT SOURCE CODE ====='
@@ -57,7 +54,6 @@ pipeline {
             }
         }
 
-        // 2. GITLEAKS
         stage('Gitleaks Secret Scan') {
             steps {
                 bat '''
@@ -76,7 +72,6 @@ pipeline {
             }
         }
 
-        // 3. PREPARE DEPENDENCIES
         stage('Prepare Dependencies') {
             parallel {
 
@@ -90,6 +85,10 @@ pipeline {
                                 if not exist "%NPM_CONFIG_CACHE%" mkdir "%NPM_CONFIG_CACHE%"
 
                                 npm ci --legacy-peer-deps --prefer-offline --no-audit --no-fund --no-progress --cache "%NPM_CONFIG_CACHE%"
+
+                                if errorlevel 1 exit /b 1
+
+                                npm ls react-scripts
 
                                 if errorlevel 1 exit /b 1
 
@@ -112,6 +111,10 @@ pipeline {
 
                                 if errorlevel 1 exit /b 1
 
+                                npm ls jest
+
+                                if errorlevel 1 exit /b 1
+
                                 echo SUCCESS: Backend dependencies installed
                             '''
                         }
@@ -120,65 +123,39 @@ pipeline {
             }
         }
 
-        // 4. UNIT TESTING
         stage('Unit Testing') {
             parallel {
 
                 stage('Frontend Unit Tests') {
                     steps {
                         dir('frontend') {
-                            script {
-                                bat '''
-                                    @echo off
-                                    if not exist "%JEST_CACHE_DIR%\\frontend" mkdir "%JEST_CACHE_DIR%\\frontend"
-                                '''
+                            bat '''
+                                @echo off
+                                echo ===== FRONTEND TEST DISCOVERY =====
 
-                                def testStatus = powershell(
-                                    returnStdout: true,
-                                    script: '''
-                                        $tests = @()
+                                if not exist "%JEST_CACHE_DIR%\\frontend" mkdir "%JEST_CACHE_DIR%\\frontend"
 
-                                        if (Test-Path "src") {
-                                            $tests = @(
-                                                Get-ChildItem -Path "src" -Recurse -File |
-                                                Where-Object {
-                                                    $_.Name -match '\\.(test|spec)\\.(js|jsx|ts|tsx)$'
-                                                }
-                                            )
-                                        }
+                                powershell -NoProfile -ExecutionPolicy Bypass -Command "$tests = @(Get-ChildItem -Path '.\\src' -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\\.(test|spec)\\.(js|jsx|ts|tsx)$' }); if ($tests.Count -eq 0) { Write-Error 'No frontend test files found'; exit 1 }; $tests | ForEach-Object { Write-Host $_.FullName }"
 
-                                        if ($tests.Count -gt 0) {
-                                            Write-Output "TESTS_FOUND"
-                                        }
-                                        else {
-                                            Write-Output "NO_TESTS"
-                                        }
-                                    '''
-                                ).trim()
+                                if errorlevel 1 exit /b 1
 
-                                if (testStatus == 'NO_TESTS') {
-                                    echo 'WARNING: No frontend test files found in src.'
-                                    echo 'Frontend Jest tests were not executed.'
-                                } else if (testStatus == 'TESTS_FOUND') {
-                                    bat '''
-                                        @echo off
-                                        echo ===== FRONTEND UNIT TESTING =====
+                                echo ===== CHECK JEST CONFIGURATION =====
 
-                                        set CI=true
+                                node -e "const p=require('./package.json'); console.log(JSON.stringify({testScript:p.scripts.test,jest:p.jest || 'No custom Jest configuration'},null,2))"
 
-                                        echo TEST START: %TIME%
+                                echo ===== FRONTEND UNIT TESTING =====
 
-                                        npm test -- --watchAll=false --runInBand --cache --cacheDirectory="%JEST_CACHE_DIR%\\frontend" --no-watchman
+                                set CI=true
 
-                                        if errorlevel 1 exit /b 1
+                                echo TEST START: %TIME%
 
-                                        echo TEST END: %TIME%
-                                        echo SUCCESS: Frontend unit tests passed
-                                    '''
-                                } else {
-                                    error "Unexpected frontend test discovery result: ${testStatus}"
-                                }
-                            }
+                                npm test -- --watchAll=false --runInBand --cache --cacheDirectory="%JEST_CACHE_DIR%\\frontend" --no-watchman
+
+                                if errorlevel 1 exit /b 1
+
+                                echo TEST END: %TIME%
+                                echo SUCCESS: Frontend unit tests passed
+                            '''
                         }
                     }
                 }
@@ -207,7 +184,6 @@ pipeline {
             }
         }
 
-        // 5. SONARQUBE
         stage('SonarQube Code Analysis') {
             steps {
                 script {
@@ -227,7 +203,6 @@ pipeline {
             }
         }
 
-        // 6. CHECK ENVIRONMENT
         stage('Check Environment') {
             steps {
                 bat '''
@@ -257,7 +232,6 @@ pipeline {
             }
         }
 
-        // 7. BUILD BACKEND IMAGE
         stage('Build Backend Image') {
             steps {
                 bat '''
@@ -275,7 +249,6 @@ pipeline {
             }
         }
 
-        // 8. BUILD FRONTEND IMAGE
         stage('Build Frontend Image') {
             steps {
                 bat '''
@@ -293,7 +266,6 @@ pipeline {
             }
         }
 
-        // 9. LOAD IMAGES INTO MINIKUBE
         stage('Load Images into Minikube') {
             steps {
                 bat '''
@@ -301,11 +273,13 @@ pipeline {
                     echo ===== LOADING BACKEND IMAGE =====
 
                     minikube -p %MINIKUBE_PROFILE% image load %IMAGE_REPOSITORY%:%BACKEND_TAG%
+
                     if errorlevel 1 exit /b 1
 
                     echo ===== LOADING FRONTEND IMAGE =====
 
                     minikube -p %MINIKUBE_PROFILE% image load %IMAGE_REPOSITORY%:%FRONTEND_TAG%
+
                     if errorlevel 1 exit /b 1
 
                     echo SUCCESS: Images loaded into Minikube
@@ -313,7 +287,6 @@ pipeline {
             }
         }
 
-        // 10. CREATE OR UPDATE BACKEND SECRET
         stage('Create Backend Secret') {
             steps {
                 withCredentials([
@@ -349,7 +322,6 @@ pipeline {
             }
         }
 
-        // 11. HELM DEPLOYMENT
         stage('Helm Deployment') {
             steps {
                 bat '''
@@ -372,7 +344,6 @@ pipeline {
             }
         }
 
-        // 12. VERIFY DEPLOYMENT
         stage('Verify Deployment') {
             steps {
                 bat '''
