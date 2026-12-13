@@ -115,8 +115,6 @@ pipeline {
 
                         Write-Output "$($item.Name) cache verified."
 
-                        # Remove an existing workspace junction or old
-                        # workspace-generated node_modules directory.
                         $existing = Get-Item -LiteralPath $item.Link -Force -ErrorAction SilentlyContinue
 
                         if ($null -ne $existing) {
@@ -138,7 +136,6 @@ pipeline {
                             }
                         }
 
-                        # Link Jenkins workspace to the permanent cache.
                         New-Item -ItemType Junction `
                             -Path $item.Link `
                             -Target $item.Cache | Out-Null
@@ -275,8 +272,8 @@ pipeline {
                     withSonarQubeEnv('SonarQube') {
                         bat """
                             "${scannerHome}\\bin\\sonar-scanner.bat" ^
-                            -Dsonar.projectKey=secureops-pipeline ^
-                            -Dsonar.projectName=SecureOps-Pipeline ^
+                            -Dsonar.projectKey=secureops-pipeline-jenkins ^
+                            -Dsonar.projectName=SecureOps-Pipeline-Jenkins ^
                             -Dsonar.sources=frontend/src,backend ^
                             -Dsonar.exclusions=**/node_modules/**,**/build/**,**/coverage/**,**/dist/**,**/*.test.js,**/*.test.jsx,**/*.spec.js,**/*.spec.jsx ^
                             -Dsonar.sourceEncoding=UTF-8
