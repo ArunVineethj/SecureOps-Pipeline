@@ -19,7 +19,10 @@ pipeline {
         MINIKUBE_HOME = 'C:\\Users\\HP Laptop\\.minikube'
         KUBECONFIG = 'C:\\Users\\HP Laptop\\.kube\\config'
 
-        NPM_CONFIG_CACHE = 'C:\\ProgramData\\Jenkins\\.npm-cache'
+        // Permanent dependency cache on the local D: drive
+        DEPENDENCY_CACHE = 'D:\\secureops-pipeline\\Ecommerce-Mern\\.jenkins-dependencies'
+
+        // Jest test result cache
         JEST_CACHE_DIR = 'C:\\ProgramData\\Jenkins\\jest-cache'
 
         RELEASE = 'secureops'
@@ -72,54 +75,83 @@ pipeline {
             }
         }
 
-        stage('Prepare Dependencies') {
-            parallel {
+        stage('Connect Cached Dependencies') {
+            steps {
+                powershell '''
+                    $ErrorActionPreference = "Stop"
 
-                stage('Frontend Dependencies') {
-                    steps {
-                        dir('frontend') {
-                            bat '''
-                                @echo off
-                                echo ===== FRONTEND DEPENDENCIES =====
+                    Write-Output "===== CONNECTING DEPENDENCY CACHE ====="
 
-                                if not exist "%NPM_CONFIG_CACHE%" mkdir "%NPM_CONFIG_CACHE%"
+                    $cacheRoot = $env:DEPENDENCY_CACHE
 
-                                npm ci --legacy-peer-deps --prefer-offline --no-audit --no-fund --no-progress --cache "%NPM_CONFIG_CACHE%"
-
-                                if errorlevel 1 exit /b 1
-
-                                npm ls react-scripts
-
-                                if errorlevel 1 exit /b 1
-
-                                echo SUCCESS: Frontend dependencies installed
-                            '''
+                    $items = @(
+                        @{
+                            Name = "Frontend"
+                            Cache = Join-Path $cacheRoot "frontend\\node_modules"
+                            Link = Join-Path $env:WORKSPACE "frontend\\node_modules"
+                            Marker = "react-scripts\\package.json"
+                        },
+                        @{
+                            Name = "Backend"
+                            Cache = Join-Path $cacheRoot "backend\\node_modules"
+                            Link = Join-Path $env:WORKSPACE "backend\\node_modules"
+                            Marker = "jest\\package.json"
                         }
-                    }
-                }
+                    )
 
-                stage('Backend Dependencies') {
-                    steps {
-                        dir('backend') {
-                            bat '''
-                                @echo off
-                                echo ===== BACKEND DEPENDENCIES =====
+                    foreach ($item in $items) {
 
-                                if not exist "%NPM_CONFIG_CACHE%" mkdir "%NPM_CONFIG_CACHE%"
+                        Write-Output "===== CHECKING $($item.Name) CACHE ====="
 
-                                npm ci --prefer-offline --no-audit --no-fund --no-progress --cache "%NPM_CONFIG_CACHE%"
-
-                                if errorlevel 1 exit /b 1
-
-                                npm ls jest
-
-                                if errorlevel 1 exit /b 1
-
-                                echo SUCCESS: Backend dependencies installed
-                            '''
+                        if (!(Test-Path -LiteralPath $item.Cache -PathType Container)) {
+                            throw "$($item.Name) dependency cache not found: $($item.Cache)"
                         }
+
+                        $markerPath = Join-Path $item.Cache $item.Marker
+
+                        if (!(Test-Path -LiteralPath $markerPath)) {
+                            throw "$($item.Name) required dependency is missing: $markerPath"
+                        }
+
+                        Write-Output "$($item.Name) cache verified."
+
+                        # Remove an existing workspace junction or old
+                        # workspace-generated node_modules directory.
+                        $existing = Get-Item -LiteralPath $item.Link -Force -ErrorAction SilentlyContinue
+
+                        if ($null -ne $existing) {
+
+                            if (($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+
+                                Write-Output "Removing existing dependency junction..."
+
+                                & cmd.exe /c "rmdir `"$($item.Link)`""
+
+                                if ($LASTEXITCODE -ne 0) {
+                                    throw "Could not remove existing junction: $($item.Link)"
+                                }
+                            }
+                            else {
+                                Write-Output "Removing old workspace node_modules directory..."
+
+                                Remove-Item -LiteralPath $item.Link -Recurse -Force
+                            }
+                        }
+
+                        # Link Jenkins workspace to the permanent cache.
+                        New-Item -ItemType Junction `
+                            -Path $item.Link `
+                            -Target $item.Cache | Out-Null
+
+                        if (!(Test-Path -LiteralPath (Join-Path $item.Link $item.Marker))) {
+                            throw "Failed to connect $($item.Name) dependency cache."
+                        }
+
+                        Write-Output "SUCCESS: $($item.Name) dependencies connected."
                     }
-                }
+
+                    Write-Output "SUCCESS: Both dependency caches are ready."
+                '''
             }
         }
 
@@ -143,6 +175,12 @@ pipeline {
 
                                 node -e "const p=require('./package.json'); console.log(JSON.stringify({testScript:p.scripts.test,jest:p.jest || 'No custom Jest configuration'},null,2))"
 
+                                echo ===== CHECK REACT SCRIPTS =====
+
+                                npm ls react-scripts
+
+                                if errorlevel 1 exit /b 1
+
                                 echo ===== FRONTEND UNIT TESTING =====
 
                                 set CI=true
@@ -165,9 +203,15 @@ pipeline {
                         dir('backend') {
                             bat '''
                                 @echo off
-                                echo ===== BACKEND UNIT TESTING =====
+                                echo ===== CHECK JEST =====
+
+                                npm ls jest
+
+                                if errorlevel 1 exit /b 1
 
                                 if not exist "%JEST_CACHE_DIR%\\backend" mkdir "%JEST_CACHE_DIR%\\backend"
+
+                                echo ===== BACKEND UNIT TESTING =====
 
                                 echo TEST START: %TIME%
 
@@ -181,6 +225,45 @@ pipeline {
                         }
                     }
                 }
+            }
+        }
+
+        stage('Remove Dependency Junctions') {
+            steps {
+                powershell '''
+                    $ErrorActionPreference = "Stop"
+
+                    Write-Output "===== REMOVING WORKSPACE DEPENDENCY JUNCTIONS ====="
+
+                    $links = @(
+                        (Join-Path $env:WORKSPACE "frontend\\node_modules"),
+                        (Join-Path $env:WORKSPACE "backend\\node_modules")
+                    )
+
+                    foreach ($link in $links) {
+
+                        $item = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+
+                        if ($null -ne $item) {
+
+                            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+
+                                & cmd.exe /c "rmdir `"$link`""
+
+                                if ($LASTEXITCODE -ne 0) {
+                                    throw "Failed to remove dependency junction: $link"
+                                }
+
+                                Write-Output "Removed junction: $link"
+                            }
+                            else {
+                                throw "Expected a dependency junction but found a normal directory: $link"
+                            }
+                        }
+                    }
+
+                    Write-Output "SUCCESS: Workspace junctions removed. Permanent dependency cache remains untouched."
+                '''
             }
         }
 
