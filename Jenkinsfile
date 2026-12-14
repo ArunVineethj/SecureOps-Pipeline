@@ -19,10 +19,7 @@ pipeline {
         MINIKUBE_HOME = 'C:\\Users\\HP Laptop\\.minikube'
         KUBECONFIG = 'C:\\Users\\HP Laptop\\.kube\\config'
 
-        // Permanent dependency cache on the local D: drive
         DEPENDENCY_CACHE = 'D:\\secureops-pipeline\\Ecommerce-Mern\\.jenkins-dependencies'
-
-        // Jest test result cache
         JEST_CACHE_DIR = 'C:\\ProgramData\\Jenkins\\jest-cache'
 
         RELEASE = 'secureops'
@@ -125,15 +122,11 @@ pipeline {
                             throw "$($item.Name) required dependency is missing: $markerPath"
                         }
 
-                        Write-Output "$($item.Name) cache verified."
-
                         $existing = Get-Item -LiteralPath $item.Link -Force -ErrorAction SilentlyContinue
 
                         if ($null -ne $existing) {
 
                             if (($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-
-                                Write-Output "Removing existing dependency junction..."
 
                                 & cmd.exe /c "rmdir `"$($item.Link)`""
 
@@ -142,15 +135,11 @@ pipeline {
                                 }
                             }
                             else {
-                                Write-Output "Removing old workspace node_modules directory..."
-
                                 Remove-Item -LiteralPath $item.Link -Recurse -Force
                             }
                         }
 
-                        New-Item -ItemType Junction `
-                            -Path $item.Link `
-                            -Target $item.Cache | Out-Null
+                        New-Item -ItemType Junction -Path $item.Link -Target $item.Cache | Out-Null
 
                         if (!(Test-Path -LiteralPath (Join-Path $item.Link $item.Marker))) {
                             throw "Failed to connect $($item.Name) dependency cache."
@@ -176,6 +165,7 @@ pipeline {
                         dir('frontend') {
                             bat '''
                                 @echo off
+
                                 echo ===== FRONTEND TEST DISCOVERY =====
 
                                 if not exist "%JEST_CACHE_DIR%\\frontend" mkdir "%JEST_CACHE_DIR%\\frontend"
@@ -216,6 +206,7 @@ pipeline {
                         dir('backend') {
                             bat '''
                                 @echo off
+
                                 echo ===== CHECK JEST =====
 
                                 npm ls jest
@@ -228,7 +219,7 @@ pipeline {
 
                                 echo TEST START: %TIME%
 
-                                npm test -- --cache --cacheDirectory="%JEST_CACHE_DIR%\\backend" --no-watchman
+                                npm test -- --runInBand --cache --cacheDirectory="%JEST_CACHE_DIR%\\backend" --no-watchman
 
                                 if errorlevel 1 exit /b 1
 
@@ -279,7 +270,7 @@ pipeline {
                         }
                     }
 
-                    Write-Output "SUCCESS: Workspace junctions removed. Permanent dependency cache remains untouched."
+                    Write-Output "SUCCESS: Workspace junctions removed."
                 '''
             }
         }
@@ -333,23 +324,20 @@ pipeline {
             steps {
                 bat '''
                     @echo off
-                    echo ===== CHECKING DOCKER =====
 
+                    echo ===== CHECKING DOCKER =====
                     docker info
                     if errorlevel 1 exit /b 1
 
                     echo ===== CHECKING MINIKUBE =====
-
                     minikube -p %MINIKUBE_PROFILE% status
                     if errorlevel 1 exit /b 1
 
                     echo ===== CHECKING KUBERNETES =====
-
                     kubectl get nodes
                     if errorlevel 1 exit /b 1
 
                     echo ===== CHECKING HELM =====
-
                     helm version
                     if errorlevel 1 exit /b 1
 
@@ -366,6 +354,7 @@ pipeline {
             steps {
                 bat '''
                     @echo off
+
                     echo ===== BUILDING BACKEND IMAGE =====
 
                     docker build ^
@@ -387,9 +376,12 @@ pipeline {
             steps {
                 bat '''
                     @echo off
+
                     echo ===== BUILDING FRONTEND IMAGE =====
+                    echo FRONTEND API URL: %FRONTEND_API_URL%
 
                     docker build ^
+                        --build-arg REACT_APP_BASE_URL=%FRONTEND_API_URL% ^
                         -t %IMAGE_REPOSITORY%:%FRONTEND_TAG% ^
                         ./frontend
 
@@ -408,6 +400,7 @@ pipeline {
             steps {
                 bat '''
                     @echo off
+
                     echo ===== LOADING BACKEND IMAGE =====
 
                     minikube -p %MINIKUBE_PROFILE% image load %IMAGE_REPOSITORY%:%BACKEND_TAG%
@@ -443,9 +436,9 @@ pipeline {
 
                         $secretYaml = kubectl create secret generic backend-secret `
                             --namespace=backend `
-                            --from-literal=EMAIL="$env:EMAIL_USER" `
-                            --from-literal=PASSWORD="$env:EMAIL_PASS" `
-                            --from-literal=SECRET_KEY="$env:JWT_SECRET" `
+                            --from-literal="EMAIL=$env:EMAIL_USER" `
+                            --from-literal="PASSWORD=$env:EMAIL_PASS" `
+                            --from-literal="SECRET_KEY=$env:JWT_SECRET" `
                             --dry-run=client -o yaml
 
                         if ($LASTEXITCODE -ne 0) {
@@ -472,6 +465,7 @@ pipeline {
             steps {
                 bat '''
                     @echo off
+
                     echo ===== DEPLOYING APPLICATION WITH HELM =====
 
                     helm upgrade --install %RELEASE% %HELM_CHART% ^
@@ -479,7 +473,7 @@ pipeline {
                         --set-string backend.image.tag=%BACKEND_TAG% ^
                         --set-string frontend.image.repository=%IMAGE_REPOSITORY% ^
                         --set-string frontend.image.tag=%FRONTEND_TAG% ^
-                        --set-string frontend.config.baseUrl=%FRONTEND_API_URL% ^
+                        --set-string frontendConfig.data.REACT_APP_BASE_URL=%FRONTEND_API_URL% ^
                         --wait ^
                         --timeout 5m
 
@@ -498,6 +492,7 @@ pipeline {
             steps {
                 bat '''
                     @echo off
+
                     echo ===== CHECKING FRONTEND DEPLOYMENT =====
 
                     kubectl rollout status deployment/frontend -n frontend --timeout=180s
@@ -512,6 +507,17 @@ pipeline {
 
                     kubectl rollout status deployment/mongodb -n database --timeout=180s
                     if errorlevel 1 exit /b 1
+
+                    echo ===== CHECKING FRONTEND API URL =====
+
+                    kubectl exec -n frontend deployment/frontend -- sh -c "grep -R -l 'http://api.securepipeline.local' /usr/share/nginx/html/static/js"
+
+                    if errorlevel 1 (
+                        echo ERROR: Correct backend API URL not found in deployed frontend bundle.
+                        exit /b 1
+                    )
+
+                    echo SUCCESS: Correct backend API URL found in frontend bundle.
 
                     echo ===== CHECKING PODS =====
 
