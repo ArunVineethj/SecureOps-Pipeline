@@ -31,6 +31,10 @@ pipeline {
 
     stages {
 
+        // ==========================================
+        // 1. CHECKOUT SOURCE CODE
+        // ==========================================
+
         stage('Checkout') {
             steps {
                 echo '===== CHECKING OUT SOURCE CODE ====='
@@ -57,6 +61,10 @@ pipeline {
             }
         }
 
+        // ==========================================
+        // 2. GITLEAKS SECRET SCANNING
+        // ==========================================
+
         stage('Gitleaks Secret Scan') {
             steps {
                 bat '''
@@ -74,6 +82,10 @@ pipeline {
                 '''
             }
         }
+
+        // ==========================================
+        // 3. CONNECT CACHED DEPENDENCIES
+        // ==========================================
 
         stage('Connect Cached Dependencies') {
             steps {
@@ -152,6 +164,10 @@ pipeline {
             }
         }
 
+        // ==========================================
+        // 4. FRONTEND AND BACKEND UNIT TESTING
+        // ==========================================
+
         stage('Unit Testing') {
             parallel {
 
@@ -225,6 +241,10 @@ pipeline {
             }
         }
 
+        // ==========================================
+        // 5. REMOVE DEPENDENCY JUNCTIONS
+        // ==========================================
+
         stage('Remove Dependency Junctions') {
             steps {
                 powershell '''
@@ -264,6 +284,10 @@ pipeline {
             }
         }
 
+        // ==========================================
+        // 6. SONARQUBE CODE ANALYSIS
+        // ==========================================
+
         stage('SonarQube Code Analysis') {
             steps {
                 script {
@@ -271,17 +295,39 @@ pipeline {
 
                     withSonarQubeEnv('SonarQube') {
                         bat """
+                            @echo off
+
+                            echo ===== SONARQUBE CODE ANALYSIS =====
+
+                            set "PATH=C:\\Program Files\\nodejs;%PATH%"
+
+                            echo ===== CHECKING NODE.JS =====
+                            where node
+                            node --version
+
+                            echo ===== STARTING SONARQUBE SCANNER =====
+
                             "${scannerHome}\\bin\\sonar-scanner.bat" ^
                             -Dsonar.projectKey=secureops-pipeline-jenkins ^
                             -Dsonar.projectName=SecureOps-Pipeline-Jenkins ^
                             -Dsonar.sources=frontend/src,backend ^
                             -Dsonar.exclusions=**/node_modules/**,**/build/**,**/coverage/**,**/dist/**,**/*.test.js,**/*.test.jsx,**/*.spec.js,**/*.spec.jsx ^
-                            -Dsonar.sourceEncoding=UTF-8
+                            -Dsonar.sourceEncoding=UTF-8 ^
+                            -Dsonar.verbose=true ^
+                            -Dsonar.log.level=DEBUG
+
+                            if errorlevel 1 exit /b 1
+
+                            echo SUCCESS: SonarQube analysis completed
                         """
                     }
                 }
             }
         }
+
+        // ==========================================
+        // 7. CHECK REQUIRED ENVIRONMENT
+        // ==========================================
 
         stage('Check Environment') {
             steps {
@@ -312,6 +358,10 @@ pipeline {
             }
         }
 
+        // ==========================================
+        // 8. BUILD BACKEND DOCKER IMAGE
+        // ==========================================
+
         stage('Build Backend Image') {
             steps {
                 bat '''
@@ -329,6 +379,10 @@ pipeline {
             }
         }
 
+        // ==========================================
+        // 9. BUILD FRONTEND DOCKER IMAGE
+        // ==========================================
+
         stage('Build Frontend Image') {
             steps {
                 bat '''
@@ -345,6 +399,10 @@ pipeline {
                 '''
             }
         }
+
+        // ==========================================
+        // 10. LOAD IMAGES INTO MINIKUBE
+        // ==========================================
 
         stage('Load Images into Minikube') {
             steps {
@@ -366,6 +424,10 @@ pipeline {
                 '''
             }
         }
+
+        // ==========================================
+        // 11. CREATE OR UPDATE BACKEND SECRET
+        // ==========================================
 
         stage('Create Backend Secret') {
             steps {
@@ -402,6 +464,10 @@ pipeline {
             }
         }
 
+        // ==========================================
+        // 12. HELM DEPLOYMENT
+        // ==========================================
+
         stage('Helm Deployment') {
             steps {
                 bat '''
@@ -423,6 +489,10 @@ pipeline {
                 '''
             }
         }
+
+        // ==========================================
+        // 13. VERIFY KUBERNETES DEPLOYMENTS
+        // ==========================================
 
         stage('Verify Deployment') {
             steps {
@@ -454,6 +524,10 @@ pipeline {
             }
         }
     }
+
+    // ==========================================
+    // POST BUILD ACTIONS
+    // ==========================================
 
     post {
         success {
