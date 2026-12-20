@@ -23,7 +23,7 @@ pipeline {
         JEST_CACHE_DIR = 'C:\\ProgramData\\Jenkins\\jest-cache'
 
         RELEASE = 'secureops'
-        HELM_CHART = 'helm/securepipeline'
+        HELM_CHART = 'devops/kubernetes/helm/securepipeline'
     }
 
     stages {
@@ -97,13 +97,13 @@ pipeline {
                         @{
                             Name = "Frontend"
                             Cache = Join-Path $cacheRoot "frontend\\node_modules"
-                            Link = Join-Path $env:WORKSPACE "frontend\\node_modules"
+                            Link = Join-Path $env:WORKSPACE "application\\Ecommerce-Mern\\frontend\\node_modules"
                             Marker = "react-scripts\\package.json"
                         },
                         @{
                             Name = "Backend"
                             Cache = Join-Path $cacheRoot "backend\\node_modules"
-                            Link = Join-Path $env:WORKSPACE "backend\\node_modules"
+                            Link = Join-Path $env:WORKSPACE "application\\Ecommerce-Mern\\backend\\node_modules"
                             Marker = "jest\\package.json"
                         }
                     )
@@ -162,7 +162,7 @@ pipeline {
 
                 stage('Frontend Unit Tests') {
                     steps {
-                        dir('frontend') {
+                        dir('application/Ecommerce-Mern/frontend') {
                             bat '''
                                 @echo off
 
@@ -203,7 +203,7 @@ pipeline {
 
                 stage('Backend Unit Tests') {
                     steps {
-                        dir('backend') {
+                        dir('application/Ecommerce-Mern/backend') {
                             bat '''
                                 @echo off
 
@@ -244,8 +244,8 @@ pipeline {
                     Write-Output "===== REMOVING WORKSPACE DEPENDENCY JUNCTIONS ====="
 
                     $links = @(
-                        (Join-Path $env:WORKSPACE "frontend\\node_modules"),
-                        (Join-Path $env:WORKSPACE "backend\\node_modules")
+                        (Join-Path $env:WORKSPACE "application\\Ecommerce-Mern\\frontend\\node_modules"),
+                        (Join-Path $env:WORKSPACE "application\\Ecommerce-Mern\\backend\\node_modules")
                     )
 
                     foreach ($link in $links) {
@@ -301,7 +301,7 @@ pipeline {
                             "${scannerHome}\\bin\\sonar-scanner.bat" ^
                             -Dsonar.projectKey=secureops-pipeline-jenkins ^
                             -Dsonar.projectName=SecureOps-Pipeline-Jenkins ^
-                            -Dsonar.sources=frontend/src,backend ^
+                            -Dsonar.sources=application/Ecommerce-Mern/frontend/src,application/Ecommerce-Mern/backend ^
                             -Dsonar.exclusions=**/node_modules/**,**/build/**,**/coverage/**,**/dist/**,**/*.test.js,**/*.test.jsx,**/*.spec.js,**/*.spec.jsx ^
                             -Dsonar.sourceEncoding=UTF-8 ^
                             -Dsonar.verbose=true ^
@@ -358,8 +358,9 @@ pipeline {
                     echo ===== BUILDING BACKEND IMAGE =====
 
                     docker build ^
+                        -f devops/docker/backend.Dockerfile ^
                         -t %IMAGE_REPOSITORY%:%BACKEND_TAG% ^
-                        ./backend
+                        application/Ecommerce-Mern/backend
 
                     if errorlevel 1 exit /b 1
 
@@ -381,9 +382,10 @@ pipeline {
                     echo FRONTEND API URL: %FRONTEND_API_URL%
 
                     docker build ^
+                        -f devops/docker/frontend.Dockerfile ^
                         --build-arg REACT_APP_BASE_URL=%FRONTEND_API_URL% ^
                         -t %IMAGE_REPOSITORY%:%FRONTEND_TAG% ^
-                        ./frontend
+                        application/Ecommerce-Mern/frontend
 
                     if errorlevel 1 exit /b 1
 

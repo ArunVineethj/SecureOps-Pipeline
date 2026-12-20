@@ -1,0 +1,50 @@
+services:
+  mongo:
+    image: mongo:4.4
+    container_name: shopmongocontainer
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - shop-net
+
+  backend:
+    build:
+      context: ../../application/Ecommerce-Mern/backend
+      dockerfile: ../../../devops/docker/backend.Dockerfile
+    image: shop-backend:v1
+    container_name: shopbackendcontainer
+    ports:
+      - "8000:8000"
+    environment:
+      - PORT=8000
+      - MONGO_URI=mongodb://mongo:27017/ecommerce
+    env_file:
+      - ../../application/Ecommerce-Mern/backend/.env
+    depends_on:
+      - mongo
+    networks:
+      - shop-net
+
+  frontend:
+    build:
+      context: ../../application/Ecommerce-Mern/frontend
+      dockerfile: ../../../devops/docker/frontend.Dockerfile
+      args:
+        - REACT_APP_BASE_URL=http://localhost:8000
+    image: shop-frontend:v1
+    container_name: shopfrontendcontainer
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    networks:
+      - shop-net
+
+volumes:
+  mongo_data:
+
+networks:
+  shop-net:
+    driver: bridge
