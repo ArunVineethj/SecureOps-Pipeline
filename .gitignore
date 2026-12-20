@@ -1,6 +1,15 @@
-node_modules
-.env
-# Ignore Kubernetes Secret
-helm/securepipeline/templates/mongodb-secret.yaml
-# Jenkins dependency cache
+# Dependencies
+node_modules/
 .jenkins-dependencies/
+
+# Environment files and secrets
+.env
+
+# Kubernetes secret manifest
+/devops/kubernetes/helm/securepipeline/templates/mongodb-secret.yaml
+
+# Local monitoring credentials
+/devops/monitoring/.env
+
+# Generated Gitleaks reports
+gitleaks-report.json
