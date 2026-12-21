@@ -30,5 +30,6 @@ services:
 
 volumes:
   prometheus-data:
+    external: true
+    name: secureops-monitoring_prometheus-data
   grafana-data:
-
