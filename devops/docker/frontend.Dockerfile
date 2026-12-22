@@ -7,8 +7,7 @@ WORKDIR /app
 COPY package*.json ./
 COPY .npmrc ./
 
-RUN --mount=type=cache,id=secureops-frontend-npm,target=/root/.npm \
-    npm ci --legacy-peer-deps --prefer-offline
+RUN npm ci --legacy-peer-deps
 
 COPY public/ ./public/
 COPY src/ ./src/
