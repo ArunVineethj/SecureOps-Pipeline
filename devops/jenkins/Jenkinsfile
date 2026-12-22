@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -70,30 +71,29 @@ pipeline {
 
                     $dockerfile = Join-Path $env:WORKSPACE "devops/docker/frontend.Dockerfile"
 
-                    if (!(Test-Path $dockerfile)) {
+                    if (!(Test-Path -LiteralPath $dockerfile -PathType Leaf)) {
                         throw "Frontend Dockerfile not found: $dockerfile"
                     }
 
-                    $content = Get-Content $dockerfile -Raw
+                    $content = Get-Content -LiteralPath $dockerfile -Raw
 
                     if ($content -match '(?im)^\\s*RUN\\s+--mount=') {
-                        throw "BuildKit-only RUN --mount instruction detected. Current Docker builder does not support it."
+                        throw "BuildKit-only RUN --mount instruction detected."
                     }
 
-                    if ($content -notmatch '(?im)^\\s*RUN\\s+npm ci --legacy-peer-deps\\s*$') {
-                        throw "Expected legacy-compatible npm ci instruction not found."
+                    if ($content -notmatch '(?im)^\\s*RUN\\s+npm\\s+ci\\s+--legacy-peer-deps\\s*$') {
+                        throw "Expected RUN npm ci --legacy-peer-deps instruction not found."
                     }
 
-                    if ($content -notmatch '(?im)^\s*COPY\s+package\*\.json\s+\./\s*$') {
-                        throw "Dependency manifest COPY instruction is missing."
+                    if ($content -notmatch '(?im)^\\s*COPY\\s+.*package.*\\.json.*\\s+\\./\\s*$') {
+                        throw "A COPY instruction for package.json/package-lock.json is missing."
                     }
 
                     if ($content -notmatch '(?im)^\\s*COPY\\s+\\.npmrc\\s+\\.\\/$') {
                         throw ".npmrc COPY instruction is missing."
                     }
 
-                    Write-Output "SUCCESS: Frontend Dockerfile is compatible with the current Docker builder."
-                    Write-Output "SUCCESS: Dependency caching layer structure verified."
+                    Write-Output "SUCCESS: Frontend Dockerfile preflight passed."
                 '''
 
                 bat '''
