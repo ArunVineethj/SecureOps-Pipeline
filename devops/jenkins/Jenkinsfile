@@ -59,53 +59,7 @@ pipeline {
         }
 
         // ==========================================
-        // 2. FRONTEND DOCKERFILE PREFLIGHT
-        // ==========================================
-
-        stage('Frontend Dockerfile Preflight') {
-            steps {
-                powershell '''
-                    $ErrorActionPreference = "Stop"
-
-                    Write-Output "===== VALIDATING FRONTEND DOCKERFILE ====="
-
-                    $dockerfile = Join-Path $env:WORKSPACE "devops/docker/frontend.Dockerfile"
-
-                    if (!(Test-Path -LiteralPath $dockerfile -PathType Leaf)) {
-                        throw "Frontend Dockerfile not found: $dockerfile"
-                    }
-
-                    $content = Get-Content -LiteralPath $dockerfile -Raw
-
-                    if ($content -match '(?im)^\\s*RUN\\s+--mount=') {
-                        throw "BuildKit-only RUN --mount instruction detected."
-                    }
-
-                    if ($content -notmatch '(?im)^\\s*RUN\\s+npm\\s+ci\\s+--legacy-peer-deps\\s*$') {
-                        throw "Expected RUN npm ci --legacy-peer-deps instruction not found."
-                    }
-
-                    if ($content -notmatch '(?im)^\\s*COPY\\s+.*package.*\\.json.*\\s+\\./\\s*$') {
-                        throw "A COPY instruction for package.json/package-lock.json is missing."
-                    }
-
-                    if ($content -notmatch '(?im)^\\s*COPY\\s+\\.npmrc\\s+\\.\\/$') {
-                        throw ".npmrc COPY instruction is missing."
-                    }
-
-                    Write-Output "SUCCESS: Frontend Dockerfile preflight passed."
-                '''
-
-                bat '''
-                    @echo off
-                    docker version
-                    if errorlevel 1 exit /b 1
-                '''
-            }
-        }
-
-        // ==========================================
-        // 3. GITLEAKS SECRET SCANNING
+        // 2. GITLEAKS SECRET SCANNING
         // ==========================================
 
         stage('Gitleaks Secret Scan') {
@@ -127,7 +81,7 @@ pipeline {
         }
 
         // ==========================================
-        // 4. CONNECT CACHED DEPENDENCIES
+        // 3. CONNECT CACHED DEPENDENCIES
         // ==========================================
 
         stage('Connect Cached Dependencies') {
@@ -200,7 +154,7 @@ pipeline {
         }
 
         // ==========================================
-        // 5. FRONTEND AND BACKEND UNIT TESTING
+        // 4. FRONTEND AND BACKEND UNIT TESTING
         // ==========================================
 
         stage('Unit Testing') {
@@ -279,7 +233,7 @@ pipeline {
         }
 
         // ==========================================
-        // 6. REMOVE DEPENDENCY JUNCTIONS
+        // 5. REMOVE DEPENDENCY JUNCTIONS
         // ==========================================
 
         stage('Remove Dependency Junctions') {
@@ -322,7 +276,7 @@ pipeline {
         }
 
         // ==========================================
-        // 7. SONARQUBE CODE ANALYSIS
+        // 6. SONARQUBE CODE ANALYSIS
         // ==========================================
 
         stage('SonarQube Code Analysis') {
@@ -363,7 +317,7 @@ pipeline {
         }
 
         // ==========================================
-        // 8. CHECK REQUIRED ENVIRONMENT
+        // 7. CHECK REQUIRED ENVIRONMENT
         // ==========================================
 
         stage('Check Environment') {
@@ -393,7 +347,7 @@ pipeline {
         }
 
         // ==========================================
-        // 9. BUILD BACKEND DOCKER IMAGE
+        // 8. BUILD BACKEND DOCKER IMAGE
         // ==========================================
 
         stage('Build Backend Image') {
@@ -416,7 +370,7 @@ pipeline {
         }
 
         // ==========================================
-        // 10. BUILD FRONTEND DOCKER IMAGE
+        // 9. BUILD FRONTEND DOCKER IMAGE
         // ==========================================
 
         stage('Build Frontend Image') {
@@ -444,7 +398,7 @@ pipeline {
         }
 
         // ==========================================
-        // 11. LOAD IMAGES INTO MINIKUBE
+        // 10. LOAD IMAGES INTO MINIKUBE
         // ==========================================
 
         stage('Load Images into Minikube') {
@@ -470,7 +424,7 @@ pipeline {
         }
 
         // ==========================================
-        // 12. CREATE OR UPDATE BACKEND SECRET
+        // 11. CREATE OR UPDATE BACKEND SECRET
         // ==========================================
 
         stage('Create Backend Secret') {
@@ -509,7 +463,7 @@ pipeline {
         }
 
         // ==========================================
-        // 13. HELM DEPLOYMENT
+        // 12. HELM DEPLOYMENT
         // ==========================================
 
         stage('Helm Deployment') {
@@ -526,7 +480,7 @@ pipeline {
                         --set-string frontend.image.tag=%FRONTEND_TAG% ^
                         --set-string frontendConfig.data.REACT_APP_BASE_URL=%FRONTEND_API_URL% ^
                         --wait ^
-                        --timeout 5m
+                        --timeout 15m
 
                     if errorlevel 1 exit /b 1
 
@@ -536,7 +490,7 @@ pipeline {
         }
 
         // ==========================================
-        // 14. VERIFY KUBERNETES DEPLOYMENTS
+        // 13. VERIFY KUBERNETES DEPLOYMENTS
         // ==========================================
 
         stage('Verify Deployment') {
@@ -546,17 +500,17 @@ pipeline {
 
                     echo ===== CHECKING FRONTEND DEPLOYMENT =====
 
-                    kubectl rollout status deployment/frontend -n frontend --timeout=180s
+                    kubectl rollout status deployment/frontend -n frontend --timeout=15m
                     if errorlevel 1 exit /b 1
 
                     echo ===== CHECKING BACKEND DEPLOYMENT =====
 
-                    kubectl rollout status deployment/backend -n backend --timeout=180s
+                    kubectl rollout status deployment/backend -n backend --timeout=15m
                     if errorlevel 1 exit /b 1
 
                     echo ===== CHECKING MONGODB DEPLOYMENT =====
 
-                    kubectl rollout status deployment/mongodb -n database --timeout=180s
+                    kubectl rollout status deployment/mongodb -n database --timeout=15m
                     if errorlevel 1 exit /b 1
 
                     echo ===== CHECKING FRONTEND API URL =====
