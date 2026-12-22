@@ -84,7 +84,7 @@ pipeline {
                         throw "Expected legacy-compatible npm ci instruction not found."
                     }
 
-                    if ($content -notmatch '(?im)^\\s*COPY\\s+package\\*\\.json\\s+\\.\\/$') {
+                    if ($content -notmatch '(?im)^\s*COPY\s+package\*\.json\s+\./\s*$') {
                         throw "Dependency manifest COPY instruction is missing."
                     }
 
