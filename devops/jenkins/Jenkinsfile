@@ -1,4 +1,3 @@
-
 pipeline {
     agent any
 
@@ -59,7 +58,54 @@ pipeline {
         }
 
         // ==========================================
-        // 2. GITLEAKS SECRET SCANNING
+        // 2. FRONTEND DOCKERFILE PREFLIGHT
+        // ==========================================
+
+        stage('Frontend Dockerfile Preflight') {
+            steps {
+                powershell '''
+                    $ErrorActionPreference = "Stop"
+
+                    Write-Output "===== VALIDATING FRONTEND DOCKERFILE ====="
+
+                    $dockerfile = Join-Path $env:WORKSPACE "devops/docker/frontend.Dockerfile"
+
+                    if (!(Test-Path $dockerfile)) {
+                        throw "Frontend Dockerfile not found: $dockerfile"
+                    }
+
+                    $content = Get-Content $dockerfile -Raw
+
+                    if ($content -match '(?im)^\\s*RUN\\s+--mount=') {
+                        throw "BuildKit-only RUN --mount instruction detected. Current Docker builder does not support it."
+                    }
+
+                    if ($content -notmatch '(?im)^\\s*RUN\\s+npm ci --legacy-peer-deps\\s*$') {
+                        throw "Expected legacy-compatible npm ci instruction not found."
+                    }
+
+                    if ($content -notmatch '(?im)^\\s*COPY\\s+package\\*\\.json\\s+\\.\\/$') {
+                        throw "Dependency manifest COPY instruction is missing."
+                    }
+
+                    if ($content -notmatch '(?im)^\\s*COPY\\s+\\.npmrc\\s+\\.\\/$') {
+                        throw ".npmrc COPY instruction is missing."
+                    }
+
+                    Write-Output "SUCCESS: Frontend Dockerfile is compatible with the current Docker builder."
+                    Write-Output "SUCCESS: Dependency caching layer structure verified."
+                '''
+
+                bat '''
+                    @echo off
+                    docker version
+                    if errorlevel 1 exit /b 1
+                '''
+            }
+        }
+
+        // ==========================================
+        // 3. GITLEAKS SECRET SCANNING
         // ==========================================
 
         stage('Gitleaks Secret Scan') {
@@ -81,7 +127,7 @@ pipeline {
         }
 
         // ==========================================
-        // 3. CONNECT CACHED DEPENDENCIES
+        // 4. CONNECT CACHED DEPENDENCIES
         // ==========================================
 
         stage('Connect Cached Dependencies') {
@@ -154,7 +200,7 @@ pipeline {
         }
 
         // ==========================================
-        // 4. FRONTEND AND BACKEND UNIT TESTING
+        // 5. FRONTEND AND BACKEND UNIT TESTING
         // ==========================================
 
         stage('Unit Testing') {
@@ -233,7 +279,7 @@ pipeline {
         }
 
         // ==========================================
-        // 5. REMOVE DEPENDENCY JUNCTIONS
+        // 6. REMOVE DEPENDENCY JUNCTIONS
         // ==========================================
 
         stage('Remove Dependency Junctions') {
@@ -276,7 +322,7 @@ pipeline {
         }
 
         // ==========================================
-        // 6. SONARQUBE CODE ANALYSIS
+        // 7. SONARQUBE CODE ANALYSIS
         // ==========================================
 
         stage('SonarQube Code Analysis') {
@@ -317,7 +363,7 @@ pipeline {
         }
 
         // ==========================================
-        // 7. CHECK REQUIRED ENVIRONMENT
+        // 8. CHECK REQUIRED ENVIRONMENT
         // ==========================================
 
         stage('Check Environment') {
@@ -347,7 +393,7 @@ pipeline {
         }
 
         // ==========================================
-        // 8. BUILD BACKEND DOCKER IMAGE
+        // 9. BUILD BACKEND DOCKER IMAGE
         // ==========================================
 
         stage('Build Backend Image') {
@@ -370,7 +416,7 @@ pipeline {
         }
 
         // ==========================================
-        // 9. BUILD FRONTEND DOCKER IMAGE
+        // 10. BUILD FRONTEND DOCKER IMAGE
         // ==========================================
 
         stage('Build Frontend Image') {
@@ -381,6 +427,8 @@ pipeline {
                     echo ===== BUILDING FRONTEND IMAGE =====
                     echo FRONTEND API URL: %FRONTEND_API_URL%
 
+                    echo BUILD START: %TIME%
+
                     docker build ^
                         -f devops/docker/frontend.Dockerfile ^
                         --build-arg REACT_APP_BASE_URL=%FRONTEND_API_URL% ^
@@ -389,13 +437,14 @@ pipeline {
 
                     if errorlevel 1 exit /b 1
 
+                    echo BUILD END: %TIME%
                     echo SUCCESS: Frontend image built
                 '''
             }
         }
 
         // ==========================================
-        // 10. LOAD IMAGES INTO MINIKUBE
+        // 11. LOAD IMAGES INTO MINIKUBE
         // ==========================================
 
         stage('Load Images into Minikube') {
@@ -421,7 +470,7 @@ pipeline {
         }
 
         // ==========================================
-        // 11. CREATE OR UPDATE BACKEND SECRET
+        // 12. CREATE OR UPDATE BACKEND SECRET
         // ==========================================
 
         stage('Create Backend Secret') {
@@ -460,7 +509,7 @@ pipeline {
         }
 
         // ==========================================
-        // 12. HELM DEPLOYMENT
+        // 13. HELM DEPLOYMENT
         // ==========================================
 
         stage('Helm Deployment') {
@@ -487,7 +536,7 @@ pipeline {
         }
 
         // ==========================================
-        // 13. VERIFY KUBERNETES DEPLOYMENTS
+        // 14. VERIFY KUBERNETES DEPLOYMENTS
         // ==========================================
 
         stage('Verify Deployment') {
