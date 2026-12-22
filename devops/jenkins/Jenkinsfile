@@ -450,7 +450,7 @@ pipeline {
                             throw "Failed to generate Kubernetes secret YAML."
                         }
 
-                        $secretYaml | kubectl apply -f -
+                        $secretYaml | kubectl apply --validate=false --request-timeout=120s -f -
 
                         if ($LASTEXITCODE -ne 0) {
                             throw "Failed to apply Kubernetes backend secret."
